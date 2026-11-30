@@ -1,0 +1,52 @@
+# Contributing to the mesher SDKs
+
+Pull requests to this repository are closed by default. Contributions come in
+three forms, and none of them is a code pull request:
+
+| Your intent | What to do |
+|---|---|
+| **Bug report or security issue** | [Open a GitHub issue](https://github.com/agentrq/mesher-sdks/issues/new). No PR. |
+| **Feature request** | Open an issue that says what you want and why. |
+| **Change to the WIT or the manifest rules** | Open an issue describing the change; these touch every connector and the host, so they are decided in the issue first. |
+
+If we agree on a change, we write the code ourselves. When we do ask you for a
+pull request, it is made under the
+[Contributor License Agreement](https://github.com/agentrq/mesher/blob/main/CLA.md):
+on your first one a bot asks you to sign it, which you do by commenting
+
+> I have read the CLA Document and I hereby sign the CLA
+
+You sign once, for every repository in the
+[agentrq](https://github.com/agentrq) organization.
+
+Building a **connector, workflow or hook** with these SDKs is not a
+contribution to this repository and needs nothing from us: no permission, no
+review and no registry. Publish it from your own repository, as the
+[mesher README](https://github.com/agentrq/mesher#publishing-a-connector)
+describes.
+
+## Why we work this way
+
+Coding agents write most of the code now, so we would rather get ideas as
+human-written text than as generated pull requests. Keep it informal: a few
+honest paragraphs, the way you would put an idea to a coworker, beat a formal
+document with headings for "Motivation" and "Alternatives Considered". We are
+reading for the idea, not the format.
+
+It helps to know:
+
+- What problem are you hitting, and what do you do about it today?
+- Roughly what should happen instead?
+- Anything that would obviously break, if you can see it from where you sit?
+
+## Bugs
+
+Just open an issue, with the SDK version (the commit you depend on) and the
+smallest manifest or code that shows it. We appreciate this a lot, and will
+credit you as reporter.
+
+## What happens next
+
+We read it and reply on the issue. If we are aligned, we pick up the
+implementation; you do not need to write the code. If we are not, we say so
+and why; the issue still stays useful as a record of something we considered.

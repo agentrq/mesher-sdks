@@ -34,6 +34,11 @@ Every source file starts with:
 // SPDX-License-Identifier: Apache-2.0
 ```
 
+## Contributing
+
+Pull requests are closed by default: report bugs and propose changes in an
+issue. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Licence
 
 [Apache-2.0](LICENSE).
