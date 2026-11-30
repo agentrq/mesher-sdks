@@ -23,10 +23,14 @@ mesher-sdk = { git = "https://github.com/agentrq/mesher-sdks" }
 ## Develop
 
 `scripts/ci.sh` runs every check a change must pass: formatting, the licence
-notice, clippy (host, `wasm32-wasip2`, `wasm32-wasip1`) and the tests;
-`scripts/ci.sh fmt clippy` runs only those jobs (`notice fmt clippy test`).
-GitHub Actions (`.github/workflows/ci.yml`) runs the same jobs on every pull
-request and push to `main`. The toolchain is pinned in `rust-toolchain.toml`.
+notice, clippy (host, `wasm32-wasip2`, `wasm32-wasip1`), the tests and
+`cargo deny check` ([`deny.toml`](deny.toml): RustSec advisories, an
+Apache-2.0-compatible licence allowlist, bans, crates.io only);
+`scripts/ci.sh fmt clippy` runs only those jobs (`notice fmt clippy test deny`).
+GitHub Actions runs the same jobs on every pull request and push to `main`
+(`.github/workflows/ci.yml`; `license-review.yml` for `deny`, also weekly).
+Dependabot (`.github/dependabot.yml`) bumps every crate and action weekly.
+The toolchain is pinned in `rust-toolchain.toml`.
 
 Every source file starts with:
 

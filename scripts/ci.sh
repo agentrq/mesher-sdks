@@ -4,11 +4,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # The checks a change must pass: the licence notice on every source file,
-# formatting, clippy on the host and on the guest targets, and the tests.
-# .github/workflows/ci.yml runs the same jobs.
+# formatting, clippy on the host and on the guest targets, the tests, and
+# cargo deny (deny.toml: advisories, licences, bans, sources).
+# .github/workflows/ci.yml and license-review.yml run the same jobs.
 #
 #   scripts/ci.sh              every job
-#   scripts/ci.sh fmt clippy   only those (notice fmt clippy test)
+#   scripts/ci.sh fmt clippy   only those (notice fmt clippy test deny)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -36,16 +37,20 @@ job_test() {
   cargo test --locked --workspace
 }
 
+job_deny() {
+  cargo deny --locked check
+}
+
 jobs=("$@")
-[ ${#jobs[@]} -gt 0 ] || jobs=(notice fmt clippy test)
+[ ${#jobs[@]} -gt 0 ] || jobs=(notice fmt clippy test deny)
 for job in "${jobs[@]}"; do
   case "$job" in
-  notice | fmt | clippy | test)
+  notice | fmt | clippy | test | deny)
     echo "== $job"
     "job_$job"
     ;;
   *)
-    echo "unknown job: $job (notice fmt clippy test)" >&2
+    echo "unknown job: $job (notice fmt clippy test deny)" >&2
     exit 2
     ;;
   esac
