@@ -1,0 +1,150 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: Apache-2.0
+
+/// The contract between the mesher host and a connector component
+/// (docs/PLAN.md §6.2).
+///
+/// A connector is a `wasm32-wasip2` component. Its manifest is not part of
+/// this contract: it travels in the `mesher:manifest` custom section
+/// (docs/PLAN.md §6.4). All JSON values cross the boundary as UTF-8 strings.
+package mesher:connector@0.1.0;
+
+/// Values shared by the host and guest interfaces.
+interface types {
+  /// One query argument or header.
+  record kv {
+    key: string,
+    value: string,
+  }
+
+  /// A tool call, already validated by the host against the tool's schemas.
+  record tool-request {
+    /// The tool name, as listed in the manifest.
+    tool: string,
+    /// The request body: a JSON object.
+    body: string,
+    /// Query arguments, in the order the caller gave them.
+    query: list<kv>,
+    /// Headers. Names are lowercase.
+    headers: list<kv>,
+  }
+
+  /// The result of a tool call.
+  record tool-response {
+    /// A JSON array of MCP `ContentBlock`s.
+    content: string,
+    /// A JSON object matching the tool's `outputSchema`, if it has one.
+    structured: option<string>,
+    /// The tool ran but failed. The content explains why.
+    is-error: bool,
+  }
+
+  /// A failure the host reports as an error rather than a tool result.
+  variant connector-error {
+    /// The tool, resource or prompt does not exist.
+    not-found(string),
+    /// The input passed the host's schema checks but the connector rejected it.
+    invalid-input(string),
+    /// An upstream service failed.
+    upstream(string),
+    /// A bug or unexpected state in the connector.
+    internal(string),
+  }
+}
+
+/// Functions the host provides to the guest.
+interface host {
+  enum level {
+    trace,
+    debug,
+    info,
+    warn,
+    error,
+  }
+
+  /// Writes a line to the host's log, tagged with the connector id.
+  log: func(level: level, message: string);
+
+  /// Returns a non-secret input from the manifest's `inputs`. Secrets are
+  /// never readable: the host injects them into outgoing requests instead.
+  config: func(key: string) -> option<string>;
+}
+
+/// Tools of the host's machine (docs/PLAN.md §6.11). A connector reaches
+/// only those its manifest lists under `permissions.commands`, while the
+/// host's setup offers them and the user acknowledged them. Each runs in
+/// the connector's own directory (`/data`), the only place it can write;
+/// an argument or MCP value that names a path under `/data` is given to
+/// the tool as that directory's real path, and its output names it
+/// `/data` again. Errors are messages for the connector's user.
+interface machine {
+  /// How a command line tool ended, and what it printed.
+  record output {
+    /// Its exit status; -1 when a signal ended it.
+    status: s32,
+    stdout: list<u8>,
+    stderr: list<u8>,
+  }
+
+  /// Runs the command line tool `tool` with `args` after the arguments
+  /// the host's setup gives it, with `stdin` as its input, within the
+  /// call's time limit.
+  run: func(tool: string, args: list<string>, stdin: list<u8>) -> result<output, string>;
+
+  /// Sends the JSON-RPC request `method` with `params` (a JSON object) to
+  /// the MCP server `tool`, started on first use and kept for the
+  /// profile, and returns its `result` as JSON.
+  mcp: func(tool: string, method: string, params: string) -> result<string, string>;
+}
+
+/// Functions the guest exports to the host.
+interface guest {
+  use types.{tool-request, tool-response, connector-error};
+
+  /// Runs one tool.
+  call-tool: func(req: tool-request) -> result<tool-response, connector-error>;
+
+  /// Reads a resource. Returns a JSON array of MCP `ResourceContents`.
+  read-resource: func(uri: string) -> result<string, connector-error>;
+
+  /// Renders a prompt. `args` is a JSON object of string arguments. Returns a
+  /// JSON MCP `GetPromptResult`.
+  get-prompt: func(name: string, args: string) -> result<string, connector-error>;
+}
+
+/// Agent Skills the guest serves (SEP-2640, docs/PLAN.md §5.13). URIs are
+/// in the guest's own namespace, `skill://<skill-path>/<file>`; the host
+/// serves them under the connector's name. Skill files are read through
+/// `guest.read-resource`. The host only calls these when the manifest sets
+/// `skills`, so a component built for `connector` still loads.
+interface skills {
+  use types.{connector-error};
+
+  /// Lists the skills. Returns a JSON array of SEP-2640 skill entries:
+  /// `{uri, frontmatter, resources}`, where `resources` lists every file
+  /// as `{uri, digest, size}` or is the string `dynamic`.
+  list-skills: func() -> result<string, connector-error>;
+
+  /// Returns the JSON entry of the skill whose `SKILL.md` is at `uri`,
+  /// listed or not; `not-found` if there is none.
+  get-skill: func(uri: string) -> result<string, connector-error>;
+
+  /// Returns a JSON array of the MCP `Resource`s directly inside the
+  /// directory at `uri` (a skill's root or a folder in it); folders have
+  /// the `mimeType` `inode/directory`. `not-found` if it is not one.
+  read-directory: func(uri: string) -> result<string, connector-error>;
+}
+
+world connector {
+  import wasi:http/outgoing-handler@0.2.12;
+  import host;
+  import machine;
+  export guest;
+}
+
+/// A connector that also serves skills.
+world connector-with-skills {
+  include connector;
+  export skills;
+}

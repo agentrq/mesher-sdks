@@ -1,0 +1,1045 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: Apache-2.0
+
+use std::cell::RefCell;
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::HttpAllow;
+
+/// A [`SchemaValidator`] that returns canned errors and records what it was
+/// asked to check.
+#[derive(Default)]
+struct FakeSchemas {
+    manifest: Vec<SchemaError>,
+    mcp: Vec<(McpRevision, McpDef, SchemaError)>,
+    compile: Vec<SchemaError>,
+    mcp_calls: RefCell<Vec<(McpRevision, McpDef, Value)>>,
+    compiled: RefCell<Vec<Value>>,
+}
+
+impl SchemaValidator for FakeSchemas {
+    fn validate_manifest(&self, _: &Value) -> Vec<SchemaError> {
+        self.manifest.clone()
+    }
+
+    fn validate_mcp(
+        &self,
+        revision: McpRevision,
+        def: McpDef,
+        instance: &Value,
+    ) -> Vec<SchemaError> {
+        self.mcp_calls
+            .borrow_mut()
+            .push((revision, def, instance.clone()));
+        self.mcp
+            .iter()
+            .filter(|(r, d, _)| *r == revision && *d == def)
+            .map(|(_, _, error)| error.clone())
+            .collect()
+    }
+
+    fn compile(&self, schema: &Value) -> Vec<SchemaError> {
+        self.compiled.borrow_mut().push(schema.clone());
+        self.compile.clone()
+    }
+}
+
+fn error(path: &str, message: &str) -> SchemaError {
+    SchemaError {
+        path: path.into(),
+        message: message.into(),
+    }
+}
+
+fn good() -> Value {
+    json!({
+        "$schema": "https://mesher.sh/schemas/manifest/v1.json",
+        "manifestVersion": 1,
+        "mcpVersion": "2026-07-28",
+        "name": "gmail",
+        "title": "Gmail",
+        "version": "0.1.0-beta.1+build.5",
+        "description": "Read and send Gmail messages",
+        "websiteUrl": "https://mail.google.com",
+        "icons": [{ "src": "data:image/svg+xml;base64,PHN2Zy8+", "mimeType": "image/svg+xml", "sizes": ["any"] }],
+        "tools": [{
+            "name": "sendEmail",
+            "title": "Send email",
+            "inputSchema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "properties": {
+                    "to": { "type": "string", "format": "email" },
+                    "address": { "$ref": "#/$defs/address" },
+                    "default": { "type": "string" }
+                },
+                "$defs": { "address": { "type": "string" } },
+                "required": ["to"],
+                "default": { "$ref": "https://data.example/not-a-ref" },
+                "additionalProperties": false
+            },
+            "outputSchema": { "type": "object" },
+            "annotations": { "destructiveHint": false, "openWorldHint": true },
+            "icons": [{ "src": "https://example.com/send.png" }],
+            "_meta": { "mesher.sh/io": {
+                "querySchema": { "type": "object" },
+                "headersSchema": { "type": "object" }
+            } }
+        }, {
+            "name": "listLabels2",
+            "inputSchema": { "type": "object" }
+        }],
+        "resources": [{ "uri": "gmail://inbox", "name": "inbox", "icons": [{ "src": "HTTPS://example.com/i.png" }] }],
+        "resourceTemplates": [{ "uriTemplate": "gmail://messages/{id}", "name": "message" }],
+        "prompts": [{ "name": "summarise", "arguments": [{ "name": "days", "required": true }] }],
+        "auth": {
+            "required": true,
+            "schemes": [{ "type": "query", "param": "token" }]
+        },
+        "inputs": [
+            { "name": "client_id", "type": "string", "required": true },
+            { "name": "client_secret", "type": "string", "secret": true }
+        ],
+        "permissions": { "http": { "allow": [
+            "https://gmail.googleapis.com",
+            "https://oauth2.googleapis.com:8443/",
+            { "origin": "http://127.0.0.1:8080", "allowInsecure": true },
+            { "origin": "https://example.com" }
+        ] } },
+        "limits": { "timeoutMs": 30000, "memoryMb": 64 }
+    })
+}
+
+/// Sets the value at JSON Pointer `path`, creating the last key if needed.
+fn set(manifest: &mut Value, path: &str, value: Value) {
+    let (parent, key) = path.rsplit_once('/').unwrap();
+    let parent = manifest.pointer_mut(parent).unwrap();
+    match parent {
+        Value::Array(items) => items[key.parse::<usize>().unwrap()] = value,
+        Value::Object(map) => {
+            map.insert(key.replace("~1", "/"), value);
+        }
+        _ => panic!("cannot set {path}"),
+    }
+}
+
+fn violations_of(manifest: &Value, schemas: &FakeSchemas) -> Vec<(Rule, String)> {
+    validate(manifest, schemas)
+        .into_iter()
+        .map(|v| (v.rule, v.path))
+        .collect()
+}
+
+#[test]
+fn good_manifest_builds() {
+    let schemas = FakeSchemas::default();
+    let manifest = Manifest::from_json(&good(), &schemas).unwrap();
+    let tool = |name: &str| manifest.tools.iter().find(|tool| tool.name == name);
+    assert_eq!(manifest.name.as_str(), "gmail");
+    assert_eq!(manifest.version.to_string(), "0.1.0-beta.1+build.5");
+    assert!(tool("sendEmail").unwrap().query_schema().is_some());
+    assert!(tool("missing").is_none());
+    assert!(manifest.permissions.http.as_ref().unwrap().allow[2].allows_insecure());
+    assert!(matches!(
+        manifest.permissions.http.as_ref().unwrap().allow[0],
+        HttpAllow::Origin(_)
+    ));
+
+    // The serialised manifest is the input, so manifests round-trip.
+    assert_eq!(serde_json::to_value(&manifest).unwrap(), good());
+
+    // inputSchema, outputSchema, querySchema and headersSchema of the first
+    // tool, then the second tool's inputSchema.
+    assert_eq!(schemas.compiled.borrow().len(), 5);
+}
+
+#[test]
+fn every_mcp_sub_object_is_checked_in_both_revisions() {
+    let schemas = FakeSchemas::default();
+    let _ = validate(&good(), &schemas);
+    let calls = schemas.mcp_calls.borrow();
+    let mut expected = Vec::new();
+    for (def, count) in [
+        (McpDef::Implementation, 1),
+        (McpDef::Tool, 2),
+        (McpDef::Resource, 1),
+        (McpDef::ResourceTemplate, 1),
+        (McpDef::Prompt, 1),
+    ] {
+        for revision in McpRevision::ALL {
+            expected.extend(std::iter::repeat_n((revision, def), count));
+        }
+    }
+    let mut seen: Vec<_> = calls.iter().map(|(r, d, _)| (*r, *d)).collect();
+    seen.sort_by_key(|(r, d)| (d.as_str(), r.as_str()));
+    expected.sort_by_key(|(r, d)| (d.as_str(), r.as_str()));
+    assert_eq!(seen, expected);
+
+    // Implementation gets only the server metadata.
+    let implementation = &calls
+        .iter()
+        .find(|(_, d, _)| *d == McpDef::Implementation)
+        .unwrap()
+        .2;
+    let mut keys: Vec<_> = implementation
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect();
+    keys.sort();
+    assert_eq!(
+        keys,
+        [
+            "description",
+            "icons",
+            "name",
+            "title",
+            "version",
+            "websiteUrl"
+        ]
+    );
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // the table is data
+fn rules_table() {
+    #[allow(clippy::type_complexity)]
+    let cases: Vec<(&str, Vec<(&str, Value)>, Vec<(Rule, &str)>)> = vec![
+        // Connector id.
+        (
+            "id uppercase",
+            vec![("/name", json!("Gmail"))],
+            vec![(Rule::ConnectorId, "/name")],
+        ),
+        (
+            "id too long",
+            vec![("/name", json!("a".repeat(64)))],
+            vec![(Rule::ConnectorId, "/name")],
+        ),
+        (
+            "id not a string is left to the schema",
+            vec![("/name", json!(7))],
+            vec![],
+        ),
+        // Semver.
+        (
+            "semver two parts",
+            vec![("/version", json!("1.0"))],
+            vec![(Rule::Semver, "/version")],
+        ),
+        (
+            "semver leading v",
+            vec![("/version", json!("v1.0.0"))],
+            vec![(Rule::Semver, "/version")],
+        ),
+        (
+            "semver leading zero",
+            vec![("/version", json!("01.0.0"))],
+            vec![(Rule::Semver, "/version")],
+        ),
+        ("semver ok", vec![("/version", json!("10.20.30"))], vec![]),
+        // Reserved tool names, case-insensitively.
+        (
+            "reserved auth",
+            vec![("/tools/0/name", json!("auth"))],
+            vec![(Rule::ReservedToolName, "/tools/0/name")],
+        ),
+        (
+            "reserved help",
+            vec![("/tools/0/name", json!("help"))],
+            vec![(Rule::ReservedToolName, "/tools/0/name")],
+        ),
+        (
+            "reserved search",
+            vec![("/tools/0/name", json!("search"))],
+            vec![(Rule::ReservedToolName, "/tools/0/name")],
+        ),
+        (
+            "reserved searchTools",
+            vec![("/tools/0/name", json!("searchTools"))],
+            vec![(Rule::ReservedToolName, "/tools/0/name")],
+        ),
+        (
+            "reserved searchtools",
+            vec![("/tools/0/name", json!("searchtools"))],
+            vec![(Rule::ReservedToolName, "/tools/0/name")],
+        ),
+        (
+            "reserved tools",
+            vec![("/tools/0/name", json!("tools"))],
+            vec![(Rule::ReservedToolName, "/tools/0/name")],
+        ),
+        (
+            "reserved resources",
+            vec![("/tools/0/name", json!("resources"))],
+            vec![(Rule::ReservedToolName, "/tools/0/name")],
+        ),
+        (
+            "reserved prompts",
+            vec![("/tools/0/name", json!("prompts"))],
+            vec![(Rule::ReservedToolName, "/tools/0/name")],
+        ),
+        (
+            "reserved and not camelCase",
+            vec![("/tools/0/name", json!("Help"))],
+            vec![
+                (Rule::ReservedToolName, "/tools/0/name"),
+                (Rule::ToolNameFormat, "/tools/0/name"),
+            ],
+        ),
+        (
+            "not reserved",
+            vec![("/tools/0/name", json!("helpDesk"))],
+            vec![],
+        ),
+        // camelCase and length.
+        (
+            "snake_case",
+            vec![("/tools/0/name", json!("send_email"))],
+            vec![(Rule::ToolNameFormat, "/tools/0/name")],
+        ),
+        (
+            "PascalCase",
+            vec![("/tools/0/name", json!("SendEmail"))],
+            vec![(Rule::ToolNameFormat, "/tools/0/name")],
+        ),
+        (
+            "kebab",
+            vec![("/tools/0/name", json!("send-email"))],
+            vec![(Rule::ToolNameFormat, "/tools/0/name")],
+        ),
+        (
+            "leading digit",
+            vec![("/tools/0/name", json!("2send"))],
+            vec![(Rule::ToolNameFormat, "/tools/0/name")],
+        ),
+        (
+            "empty",
+            vec![("/tools/0/name", json!(""))],
+            vec![(Rule::ToolNameFormat, "/tools/0/name")],
+        ),
+        (
+            "non-ascii",
+            vec![("/tools/0/name", json!("sénd"))],
+            vec![(Rule::ToolNameFormat, "/tools/0/name")],
+        ),
+        (
+            "64 chars",
+            vec![("/tools/0/name", json!(format!("a{}", "B".repeat(63))))],
+            vec![],
+        ),
+        (
+            "65 chars",
+            vec![("/tools/0/name", json!(format!("a{}", "B".repeat(64))))],
+            vec![(Rule::ToolNameFormat, "/tools/0/name")],
+        ),
+        // Unique names.
+        (
+            "duplicate tool",
+            vec![("/tools/1/name", json!("sendEmail"))],
+            vec![(Rule::DuplicateName, "/tools/1/name")],
+        ),
+        (
+            "duplicate prompt",
+            vec![(
+                "/prompts",
+                json!([{ "name": "a" }, { "name": "b" }, { "name": "a" }]),
+            )],
+            vec![(Rule::DuplicateName, "/prompts/2/name")],
+        ),
+        (
+            "duplicate input",
+            vec![("/inputs/1/name", json!("client_id"))],
+            vec![(Rule::DuplicateName, "/inputs/1/name")],
+        ),
+        (
+            "duplicate scope, bare or described",
+            vec![(
+                "/auth/schemes",
+                json!([{
+                    "type": "oauth2", "grants": ["authorization_code"], "tokenUrl": "https://t",
+                    "scopes": ["a", { "name": "b", "description": "B" }, { "name": "a" }, "b"]
+                }, { "type": "bearer" }]),
+            )],
+            vec![
+                (Rule::DuplicateName, "/auth/schemes/0/scopes/2"),
+                (Rule::DuplicateName, "/auth/schemes/0/scopes/3"),
+            ],
+        ),
+        (
+            "the same scope in two schemes",
+            vec![(
+                "/auth/schemes",
+                json!([
+                    { "type": "oauth2", "grants": ["client_credentials"], "tokenUrl": "https://t", "scopes": ["a"] },
+                    { "type": "oauth2", "grants": ["client_credentials"], "tokenUrl": "https://u", "scopes": [{ "name": "a" }] }
+                ]),
+            )],
+            vec![],
+        ),
+        // Schema root.
+        (
+            "input root not object",
+            vec![("/tools/0/inputSchema", json!({ "type": "string" }))],
+            vec![(Rule::SchemaRoot, "/tools/0/inputSchema")],
+        ),
+        (
+            "input root untyped",
+            vec![("/tools/1/inputSchema", json!({ "properties": {} }))],
+            vec![(Rule::SchemaRoot, "/tools/1/inputSchema")],
+        ),
+        (
+            "output root",
+            vec![("/tools/0/outputSchema", json!({ "type": "array" }))],
+            vec![(Rule::SchemaRoot, "/tools/0/outputSchema")],
+        ),
+        (
+            "query root",
+            vec![("/tools/0/_meta/mesher.sh~1io/querySchema", json!({}))],
+            vec![(Rule::SchemaRoot, "/tools/0/_meta/mesher.sh~1io/querySchema")],
+        ),
+        (
+            "headers root",
+            vec![(
+                "/tools/0/_meta/mesher.sh~1io/headersSchema",
+                json!({ "type": ["object"] }),
+            )],
+            vec![(
+                Rule::SchemaRoot,
+                "/tools/0/_meta/mesher.sh~1io/headersSchema",
+            )],
+        ),
+        (
+            "schema not an object is left to the schema",
+            vec![("/tools/0/inputSchema", json!(true))],
+            vec![],
+        ),
+        // Dialect.
+        (
+            "draft-07",
+            vec![(
+                "/tools/1/inputSchema/$schema",
+                json!("http://json-schema.org/draft-07/schema#"),
+            )],
+            vec![(Rule::SchemaDialect, "/tools/1/inputSchema/$schema")],
+        ),
+        // Remote $ref.
+        (
+            "remote ref",
+            vec![(
+                "/tools/1/inputSchema/properties",
+                json!({ "a": { "$ref": "https://evil.example/s.json" } }),
+            )],
+            vec![(Rule::RemoteRef, "/tools/1/inputSchema/properties/a/$ref")],
+        ),
+        (
+            "relative ref",
+            vec![(
+                "/tools/1/inputSchema/allOf",
+                json!([{ "$ref": "other.json#/x" }]),
+            )],
+            vec![(Rule::RemoteRef, "/tools/1/inputSchema/allOf/0/$ref")],
+        ),
+        (
+            "dynamic ref",
+            vec![(
+                "/tools/1/inputSchema/$defs",
+                json!({ "n": { "items": { "$dynamicRef": "https://x/y#meta" } } }),
+            )],
+            vec![(
+                Rule::RemoteRef,
+                "/tools/1/inputSchema/$defs/n/items/$dynamicRef",
+            )],
+        ),
+        (
+            "ref under a property named enum",
+            vec![(
+                "/tools/1/inputSchema/properties",
+                json!({ "enum": { "$ref": "urn:x" } }),
+            )],
+            vec![(Rule::RemoteRef, "/tools/1/inputSchema/properties/enum/$ref")],
+        ),
+        (
+            "ref in query schema",
+            vec![(
+                "/tools/0/_meta/mesher.sh~1io/querySchema/$ref",
+                json!("file:///etc/passwd"),
+            )],
+            vec![(
+                Rule::RemoteRef,
+                "/tools/0/_meta/mesher.sh~1io/querySchema/$ref",
+            )],
+        ),
+        (
+            "ref in const is data",
+            vec![(
+                "/tools/1/inputSchema/properties",
+                json!({ "a": { "const": { "$ref": "https://x" }, "enum": [{ "$ref": "https://x" }], "examples": [{ "$ref": "https://x" }] } }),
+            )],
+            vec![],
+        ),
+        (
+            "ref not a string is left to compile",
+            vec![("/tools/1/inputSchema/$ref", json!(1))],
+            vec![],
+        ),
+        (
+            "local refs",
+            vec![
+                ("/tools/1/inputSchema/$ref", json!("#")),
+                (
+                    "/tools/1/inputSchema/$defs",
+                    json!({ "a": { "$ref": "#/$defs/a" } }),
+                ),
+            ],
+            vec![],
+        ),
+        // Icons, everywhere they can appear.
+        (
+            "icon http",
+            vec![("/icons/0/src", json!("http://example.com/i.png"))],
+            vec![(Rule::IconSrc, "/icons/0/src")],
+        ),
+        (
+            "icon javascript",
+            vec![("/tools/0/icons/0/src", json!("javascript:alert(1)"))],
+            vec![(Rule::IconSrc, "/tools/0/icons/0/src")],
+        ),
+        (
+            "icon no scheme",
+            vec![("/resources/0/icons/0/src", json!("icon.png"))],
+            vec![(Rule::IconSrc, "/resources/0/icons/0/src")],
+        ),
+        (
+            "icon on template",
+            vec![(
+                "/resourceTemplates/0/icons",
+                json!([{ "src": "ftp://x/i.png" }]),
+            )],
+            vec![(Rule::IconSrc, "/resourceTemplates/0/icons/0/src")],
+        ),
+        (
+            "icon on prompt",
+            vec![(
+                "/prompts/0/icons",
+                json!([{ "src": "file:///i.png" }, { "src": "DATA:image/png;base64,AA==" }]),
+            )],
+            vec![(Rule::IconSrc, "/prompts/0/icons/0/src")],
+        ),
+        // http allowlist.
+        (
+            "plain http",
+            vec![(
+                "/permissions/http/allow/0",
+                json!("http://gmail.googleapis.com"),
+            )],
+            vec![(Rule::InsecureHttpAllow, "/permissions/http/allow/0")],
+        ),
+        (
+            "plain http, allowInsecure false",
+            vec![(
+                "/permissions/http/allow/3",
+                json!({ "origin": "http://x.example", "allowInsecure": false }),
+            )],
+            vec![(Rule::InsecureHttpAllow, "/permissions/http/allow/3/origin")],
+        ),
+        (
+            "other scheme",
+            vec![("/permissions/http/allow/0", json!("ftp://x.example"))],
+            vec![(Rule::InvalidHttpAllow, "/permissions/http/allow/0")],
+        ),
+        (
+            "other scheme marked",
+            vec![("/permissions/http/allow/2/origin", json!("ws://x.example"))],
+            vec![(Rule::InvalidHttpAllow, "/permissions/http/allow/2/origin")],
+        ),
+        (
+            "not a url",
+            vec![("/permissions/http/allow/0", json!("gmail.googleapis.com"))],
+            vec![(Rule::InvalidHttpAllow, "/permissions/http/allow/0")],
+        ),
+        (
+            "path",
+            vec![("/permissions/http/allow/0", json!("https://x.example/api"))],
+            vec![(Rule::InvalidHttpAllow, "/permissions/http/allow/0")],
+        ),
+        (
+            "query",
+            vec![("/permissions/http/allow/0", json!("https://x.example/?a=1"))],
+            vec![(Rule::InvalidHttpAllow, "/permissions/http/allow/0")],
+        ),
+        (
+            "fragment",
+            vec![("/permissions/http/allow/0", json!("https://x.example/#a"))],
+            vec![(Rule::InvalidHttpAllow, "/permissions/http/allow/0")],
+        ),
+        (
+            "userinfo",
+            vec![("/permissions/http/allow/0", json!("https://u:p@x.example"))],
+            vec![(Rule::InvalidHttpAllow, "/permissions/http/allow/0")],
+        ),
+        (
+            "username only",
+            vec![("/permissions/http/allow/0", json!("https://u@x.example"))],
+            vec![(Rule::InvalidHttpAllow, "/permissions/http/allow/0")],
+        ),
+        (
+            "no host",
+            vec![("/permissions/http/allow/0", json!("https:"))],
+            vec![(Rule::InvalidHttpAllow, "/permissions/http/allow/0")],
+        ),
+        (
+            "wrong entry types are left to the schema",
+            vec![("/permissions/http/allow", json!([7, { "origin": 7 }, {}]))],
+            vec![],
+        ),
+        (
+            "allow not an array",
+            vec![("/permissions/http/allow", json!("https://x.example"))],
+            vec![],
+        ),
+        ("no permissions", vec![("/permissions", json!({}))], vec![]),
+        // Remote MCP servers.
+        (
+            "remote on an allowed origin",
+            vec![("/remote", json!({ "url": "https://example.com/mcp?x=1" }))],
+            vec![],
+        ),
+        (
+            "remote on an allowed http origin with a port",
+            vec![("/remote", json!({ "url": "http://127.0.0.1:8080/mcp" }))],
+            vec![],
+        ),
+        (
+            "remote on another origin",
+            vec![("/remote", json!({ "url": "https://example.com:444/mcp" }))],
+            vec![(Rule::RemoteUrl, "/remote/url")],
+        ),
+        (
+            "remote without permissions",
+            vec![
+                ("/permissions", json!({})),
+                ("/remote", json!({ "url": "https://example.com/mcp" })),
+            ],
+            vec![(Rule::RemoteUrl, "/remote/url")],
+        ),
+        (
+            "remote with other allowlist shapes",
+            vec![
+                ("/permissions/http/allow/0", json!(7)),
+                ("/permissions/http/allow/1", json!({ "origin": 7 })),
+                (
+                    "/remote",
+                    json!({ "url": "https://gmail.googleapis.com/mcp" }),
+                ),
+            ],
+            vec![(Rule::RemoteUrl, "/remote/url")],
+        ),
+        (
+            "remote asking for files",
+            vec![
+                ("/permissions/fs", json!({ "access": "read" })),
+                ("/remote", json!({ "url": "https://example.com/mcp" })),
+            ],
+            vec![(Rule::RemoteFs, "/permissions/fs")],
+        ),
+        (
+            "component asking for files",
+            vec![("/permissions/fs", json!({ "access": "readwrite" }))],
+            vec![],
+        ),
+        (
+            "component running machine tools",
+            vec![
+                ("/permissions/fs", json!({ "access": "readwrite" })),
+                (
+                    "/permissions/commands",
+                    json!([{ "name": "obscura", "kind": "cli" }, { "name": "rustwright", "kind": "mcp" }]),
+                ),
+            ],
+            vec![],
+        ),
+        (
+            "machine tools without a directory to write",
+            vec![
+                ("/permissions/fs", json!({ "access": "read" })),
+                (
+                    "/permissions/commands",
+                    json!([{ "name": "ffmpeg", "kind": "cli" }]),
+                ),
+            ],
+            vec![(Rule::CommandsNeedFs, "/permissions/commands")],
+        ),
+        (
+            "machine tools named twice, without files",
+            vec![(
+                "/permissions/commands",
+                json!([{ "name": "ffmpeg", "kind": "cli" }, { "name": "ffmpeg", "kind": "mcp" }]),
+            )],
+            vec![
+                (Rule::DuplicateName, "/permissions/commands/1/name"),
+                (Rule::CommandsNeedFs, "/permissions/commands"),
+            ],
+        ),
+        (
+            "no machine tools",
+            vec![("/permissions/commands", json!([]))],
+            vec![],
+        ),
+        (
+            "remote running machine tools",
+            vec![
+                (
+                    "/permissions/commands",
+                    json!([{ "name": "ffmpeg", "kind": "cli" }]),
+                ),
+                ("/remote", json!({ "url": "https://example.com/mcp" })),
+            ],
+            vec![(Rule::RemoteCommands, "/permissions/commands")],
+        ),
+        (
+            "remote not a URL",
+            vec![("/remote", json!({ "url": "mcp.example.com" }))],
+            vec![(Rule::RemoteUrl, "/remote/url")],
+        ),
+        (
+            "remote with user info",
+            vec![("/remote", json!({ "url": "https://me@example.com/mcp" }))],
+            vec![(Rule::RemoteUrl, "/remote/url")],
+        ),
+        (
+            "remote with a password",
+            vec![("/remote", json!({ "url": "https://:pw@example.com/mcp" }))],
+            vec![(Rule::RemoteUrl, "/remote/url")],
+        ),
+        (
+            "remote with a fragment",
+            vec![("/remote", json!({ "url": "https://example.com/mcp#x" }))],
+            vec![(Rule::RemoteUrl, "/remote/url")],
+        ),
+        (
+            "remote over another scheme",
+            vec![("/remote", json!({ "url": "wss://example.com/mcp" }))],
+            vec![(Rule::RemoteUrl, "/remote/url")],
+        ),
+        (
+            "remote without a host",
+            vec![("/remote", json!({ "url": "http:/mcp" }))],
+            vec![(Rule::RemoteUrl, "/remote/url")],
+        ),
+        (
+            "remote url not a string",
+            vec![("/remote", json!({ "url": 7 }))],
+            vec![],
+        ),
+        // Several problems at once are all reported, in order.
+        (
+            "many",
+            vec![
+                ("/name", json!("Bad Name")),
+                ("/version", json!("1")),
+                ("/tools/0/name", json!("help")),
+                ("/tools/1/name", json!("help")),
+                ("/permissions/http/allow/0", json!("http://x.example")),
+            ],
+            vec![
+                (Rule::ConnectorId, "/name"),
+                (Rule::Semver, "/version"),
+                (Rule::ReservedToolName, "/tools/0/name"),
+                (Rule::ReservedToolName, "/tools/1/name"),
+                (Rule::DuplicateName, "/tools/1/name"),
+                (Rule::InsecureHttpAllow, "/permissions/http/allow/0"),
+            ],
+        ),
+    ];
+    for (case, edits, expected) in cases {
+        let mut manifest = good();
+        for (path, value) in edits {
+            set(&mut manifest, path, value);
+        }
+        let expected: Vec<_> = expected
+            .into_iter()
+            .map(|(rule, path)| (rule, path.to_owned()))
+            .collect();
+        assert_eq!(
+            violations_of(&manifest, &FakeSchemas::default()),
+            expected,
+            "case {case:?}"
+        );
+    }
+}
+
+#[test]
+fn messages_explain_the_rule() {
+    let mut manifest = good();
+    set(&mut manifest, "/tools/0/name", json!("tools"));
+    set(
+        &mut manifest,
+        "/permissions/http/allow/0",
+        json!("http://x.example"),
+    );
+    let mut other = manifest.clone();
+    set(&mut manifest, "/remote", json!({ "url": "x" }));
+    set(
+        &mut other,
+        "/remote",
+        json!({ "url": "https://example.com:444" }),
+    );
+    let messages: Vec<_> = validate(&manifest, &FakeSchemas::default())
+        .into_iter()
+        .chain(
+            validate(&other, &FakeSchemas::default())
+                .into_iter()
+                .skip(2),
+        )
+        .map(|v| v.to_string())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "/tools/0/name: \"tools\" is reserved; reserved tool names: auth, help, search, \
+             searchTools, tools, resources, prompts [reserved-tool-name]",
+            "/permissions/http/allow/0: \"http://x.example\" uses plain http; use https or set \
+             \"allowInsecure\": true [insecure-http-allow]",
+            "/remote/url: \"x\" is not an http(s) URL without user info or fragment [remote-url]",
+            "/remote/url: https://example.com:444 must be in permissions.http.allow [remote-url]",
+        ]
+    );
+}
+
+#[test]
+fn schema_errors_are_prefixed_and_mcp_duplicates_dropped() {
+    let schemas = FakeSchemas {
+        manifest: vec![error("/limits", "too big")],
+        mcp: vec![
+            (
+                McpRevision::V2026_07_28,
+                McpDef::Tool,
+                error("/name", "not a string"),
+            ),
+            (
+                McpRevision::V2025_11_25,
+                McpDef::Tool,
+                error("/name", "not a string"),
+            ),
+            (
+                McpRevision::V2025_11_25,
+                McpDef::Tool,
+                error("/inputSchema/properties/a", "not an object"),
+            ),
+            (
+                McpRevision::V2026_07_28,
+                McpDef::Implementation,
+                error("/icons/0/src", "not a uri"),
+            ),
+            (
+                McpRevision::V2026_07_28,
+                McpDef::Prompt,
+                error("", "bad prompt"),
+            ),
+        ],
+        compile: vec![error("/properties/to/format", "bad format")],
+        ..FakeSchemas::default()
+    };
+    let mut manifest = good();
+    manifest["tools"].as_array_mut().unwrap().truncate(1);
+    let tool = &mut manifest["tools"][0];
+    tool.as_object_mut().unwrap().remove("outputSchema");
+    tool.as_object_mut().unwrap().remove("_meta");
+    let found = Manifest::from_json(&manifest, &schemas)
+        .unwrap_err()
+        .into_vec();
+    let found: Vec<_> = found
+        .iter()
+        .map(|v| (v.rule, v.path.as_str(), v.message.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (Rule::ManifestSchema, "/limits", "too big"),
+            (
+                Rule::McpSchema(McpRevision::V2026_07_28),
+                "/icons/0/src",
+                "not a uri"
+            ),
+            (
+                Rule::McpSchema(McpRevision::V2026_07_28),
+                "/tools/0/name",
+                "not a string"
+            ),
+            (
+                Rule::McpSchema(McpRevision::V2025_11_25),
+                "/tools/0/inputSchema/properties/a",
+                "not an object"
+            ),
+            (
+                Rule::InvalidJsonSchema,
+                "/tools/0/inputSchema/properties/to/format",
+                "bad format"
+            ),
+            (
+                Rule::McpSchema(McpRevision::V2026_07_28),
+                "/prompts/0",
+                "bad prompt"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn schemas_with_rule_violations_are_not_compiled() {
+    let schemas = FakeSchemas::default();
+    let mut manifest = good();
+    set(
+        &mut manifest,
+        "/tools/0/inputSchema/$ref",
+        json!("https://x"),
+    );
+    set(
+        &mut manifest,
+        "/tools/1/inputSchema",
+        json!({ "type": "string" }),
+    );
+    let _ = validate(&manifest, &schemas);
+    // outputSchema, querySchema and headersSchema of the first tool only.
+    assert_eq!(schemas.compiled.borrow().len(), 3);
+}
+
+#[test]
+fn non_object_manifest_reports_only_schema_errors() {
+    let schemas = FakeSchemas {
+        manifest: vec![error("", "not an object")],
+        ..FakeSchemas::default()
+    };
+    let found = violations_of(&json!([1]), &schemas);
+    assert_eq!(found, [(Rule::ManifestSchema, String::new())]);
+    assert!(schemas.mcp_calls.borrow().is_empty());
+}
+
+#[test]
+fn wrongly_shaped_entries_are_skipped_by_rules() {
+    let manifest = json!({
+        "name": "x", "version": "1.0.0",
+        "tools": [7, { "name": 7, "inputSchema": { "type": "object" }, "_meta": 1 }],
+        "prompts": "nope", "inputs": [{ "name": 1 }], "resources": [3],
+        "auth": { "schemes": [7, { "type": "oauth2", "scopes": [7, { "name": 1 }, {}] }] }
+    });
+    assert_eq!(violations_of(&manifest, &FakeSchemas::default()), []);
+    let manifest = json!({ "name": "x", "version": "1.0.0", "auth": 1 });
+    assert_eq!(violations_of(&manifest, &FakeSchemas::default()), []);
+}
+
+#[test]
+fn model_errors_surface_when_schemas_pass() {
+    // A validator that accepts everything lets a manifest without
+    // manifestVersion reach the model.
+    let mut manifest = good();
+    manifest.as_object_mut().unwrap().remove("manifestVersion");
+    let err = Manifest::from_json(&manifest, &FakeSchemas::default()).unwrap_err();
+    let [violation] = err.as_slice() else {
+        panic!("{err}")
+    };
+    assert_eq!(violation.rule, Rule::Model);
+    assert!(violation.message.contains("manifestVersion"), "{violation}");
+}
+
+#[test]
+fn mcp_def_names() {
+    let names: Vec<_> = McpDef::ALL.iter().map(|def| def.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "Implementation",
+            "Tool",
+            "Resource",
+            "ResourceTemplate",
+            "Prompt"
+        ]
+    );
+}
+
+fn workflow_manifest() -> Value {
+    json!({
+        "manifestVersion": 1,
+        "mcpVersion": "2026-07-28",
+        "name": "digest",
+        "version": "0.1.0",
+        "workflow": {
+            "start": "fetch",
+            "steps": [
+                {"name": "fetch", "ok": ["done"], "err": ["done"]},
+                {"name": "done"}
+            ]
+        }
+    })
+}
+
+#[test]
+fn a_manifest_with_steps_is_a_workflow() {
+    let schemas = FakeSchemas::default();
+    let workflow = Manifest::from_json(&workflow_manifest(), &schemas).unwrap();
+    assert!(workflow.is_workflow());
+    let connector = Manifest::from_json(&good(), &schemas).unwrap();
+    assert!(!connector.is_workflow());
+}
+
+#[test]
+fn a_workflow_has_nothing_only_a_connector_has() {
+    let mut manifest = workflow_manifest();
+    set(
+        &mut manifest,
+        "/tools",
+        json!([{"name": "x", "inputSchema": {"type": "object"}}]),
+    );
+    set(&mut manifest, "/auth", json!({}));
+    set(&mut manifest, "/inputs", json!([{"name": "k"}]));
+    set(
+        &mut manifest,
+        "/remote",
+        json!({"url": "https://example.com/mcp"}),
+    );
+    set(
+        &mut manifest,
+        "/permissions",
+        json!({"http": {"allow": ["https://example.com"]}, "fs": {"access": "read"}, "commands": [{"name": "git", "kind": "cli"}]}),
+    );
+    let found: Vec<_> = violations_of(&manifest, &FakeSchemas::default())
+        .into_iter()
+        .filter(|(rule, _)| *rule == Rule::WorkflowShape)
+        .collect();
+    assert_eq!(found.len(), 7, "{found:?}");
+    // Empty lists are the same as none.
+    let mut empty = workflow_manifest();
+    set(&mut empty, "/tools", json!([]));
+    set(&mut empty, "/permissions", json!({"commands": []}));
+    assert_eq!(violations_of(&empty, &FakeSchemas::default()).len(), 0);
+}
+
+#[test]
+fn a_workflow_graph_is_checked_with_paths_under_the_block() {
+    let mut manifest = workflow_manifest();
+    set(&mut manifest, "/workflow/steps/0/ok", json!(["missing"]));
+    let found = violations_of(&manifest, &FakeSchemas::default());
+    assert!(
+        found.iter().any(|(rule, _)| *rule == Rule::WorkflowGraph),
+        "{found:?}"
+    );
+    let err = Manifest::from_json(&manifest, &FakeSchemas::default()).unwrap_err();
+    assert!(
+        err.as_slice()
+            .iter()
+            .any(|v| v.path == "/workflow/steps/0/ok/0"),
+        "{err}"
+    );
+    // A block that is not even a block is the schema's to report.
+    set(&mut manifest, "/workflow", json!(7));
+    assert!(
+        violations_of(&manifest, &FakeSchemas::default())
+            .iter()
+            .all(|(rule, _)| *rule != Rule::WorkflowGraph)
+    );
+}

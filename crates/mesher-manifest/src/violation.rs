@@ -1,0 +1,223 @@
+// Copyright 2026 Contextual, Inc. https://agentrq.com
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: Apache-2.0
+
+use std::fmt;
+
+use crate::McpRevision;
+
+/// The rule a manifest broke.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Rule {
+    /// The manifest does not match `schemas/manifest.schema.json`.
+    ManifestSchema,
+    /// An MCP sub-object does not match the vendored MCP `$defs` of a revision.
+    McpSchema(McpRevision),
+    /// `name` is not a valid [`ConnectorId`](crate::ConnectorId).
+    ConnectorId,
+    /// `version` is not a semantic version.
+    Semver,
+    /// A tool name is reserved by the command grammar.
+    ReservedToolName,
+    /// A tool name is not camelCase or is longer than 64 characters.
+    ToolNameFormat,
+    /// Two entries share a name.
+    DuplicateName,
+    /// A JSON Schema does not have an object root (`"type": "object"`).
+    SchemaRoot,
+    /// A JSON Schema declares a dialect other than 2020-12.
+    SchemaDialect,
+    /// A JSON Schema references a document other than itself.
+    RemoteRef,
+    /// A JSON Schema does not compile as JSON Schema 2020-12.
+    InvalidJsonSchema,
+    /// An icon `src` is neither `https:` nor `data:`.
+    IconSrc,
+    /// An http allowlist entry uses plain http without `allowInsecure`.
+    InsecureHttpAllow,
+    /// An http allowlist entry is not an http(s) origin.
+    InvalidHttpAllow,
+    /// `remote.url` is not an http(s) URL on an allowlisted origin.
+    RemoteUrl,
+    /// A remote connector asks for `permissions.fs`, which only a component
+    /// can use.
+    RemoteFs,
+    /// A remote connector asks for `permissions.commands`, which only a
+    /// component can use.
+    RemoteCommands,
+    /// `permissions.commands` without `permissions.fs` `readwrite`: a
+    /// machine tool works in the connector's own directory.
+    CommandsNeedFs,
+    /// A workflow asks for something only a connector has: tools, auth,
+    /// inputs, a remote server, network, files or machine tools.
+    WorkflowShape,
+    /// A workflow's steps do not make a graph: an undeclared start or
+    /// target, a repeated or badly named step, or one nothing leads to.
+    WorkflowGraph,
+    /// The manifest passed every check but does not fit the domain model.
+    Model,
+}
+
+impl fmt::Display for Rule {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let code = match self {
+            Self::ManifestSchema => "manifest-schema",
+            Self::McpSchema(revision) => return write!(f, "mcp-schema-{revision}"),
+            Self::ConnectorId => "connector-id",
+            Self::Semver => "semver",
+            Self::ReservedToolName => "reserved-tool-name",
+            Self::ToolNameFormat => "tool-name-format",
+            Self::DuplicateName => "duplicate-name",
+            Self::SchemaRoot => "schema-root",
+            Self::SchemaDialect => "schema-dialect",
+            Self::RemoteRef => "remote-ref",
+            Self::InvalidJsonSchema => "invalid-json-schema",
+            Self::IconSrc => "icon-src",
+            Self::InsecureHttpAllow => "insecure-http-allow",
+            Self::InvalidHttpAllow => "invalid-http-allow",
+            Self::RemoteUrl => "remote-url",
+            Self::RemoteFs => "remote-fs",
+            Self::RemoteCommands => "remote-commands",
+            Self::CommandsNeedFs => "commands-need-fs",
+            Self::WorkflowShape => "workflow-shape",
+            Self::WorkflowGraph => "workflow-graph",
+            Self::Model => "model",
+        };
+        f.write_str(code)
+    }
+}
+
+/// One way a manifest is invalid.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManifestViolation {
+    /// JSON Pointer (RFC 6901) to the offending value; empty for the root.
+    pub path: String,
+    /// The rule that was broken.
+    pub rule: Rule,
+    /// What is wrong, for a human.
+    pub message: String,
+}
+
+impl fmt::Display for ManifestViolation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let path = if self.path.is_empty() {
+            "/"
+        } else {
+            &self.path
+        };
+        write!(f, "{path}: {} [{}]", self.message, self.rule)
+    }
+}
+
+/// Every violation found in a manifest. Never empty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManifestViolations(Vec<ManifestViolation>);
+
+impl ManifestViolations {
+    pub(crate) fn new(violations: Vec<ManifestViolation>) -> Self {
+        debug_assert_ne!(violations, []);
+        Self(violations)
+    }
+
+    /// The violations, in the order they were found.
+    #[must_use]
+    pub fn as_slice(&self) -> &[ManifestViolation] {
+        &self.0
+    }
+
+    /// Takes the violations out.
+    #[must_use]
+    pub fn into_vec(self) -> Vec<ManifestViolation> {
+        self.0
+    }
+}
+
+impl fmt::Display for ManifestViolations {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "invalid manifest ({} violations)", self.0.len())?;
+        for violation in &self.0 {
+            write!(f, "\n  {violation}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for ManifestViolations {}
+
+/// Appends `token` to the JSON Pointer `base`, escaping `~` and `/`.
+pub(crate) fn pointer(base: &str, token: impl fmt::Display) -> String {
+    let token = token.to_string().replace('~', "~0").replace('/', "~1");
+    format!("{base}/{token}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rule_codes() {
+        let cases = [
+            (Rule::ManifestSchema, "manifest-schema"),
+            (
+                Rule::McpSchema(McpRevision::V2026_07_28),
+                "mcp-schema-2026-07-28",
+            ),
+            (
+                Rule::McpSchema(McpRevision::V2025_11_25),
+                "mcp-schema-2025-11-25",
+            ),
+            (Rule::ConnectorId, "connector-id"),
+            (Rule::Semver, "semver"),
+            (Rule::ReservedToolName, "reserved-tool-name"),
+            (Rule::ToolNameFormat, "tool-name-format"),
+            (Rule::DuplicateName, "duplicate-name"),
+            (Rule::SchemaRoot, "schema-root"),
+            (Rule::SchemaDialect, "schema-dialect"),
+            (Rule::RemoteRef, "remote-ref"),
+            (Rule::InvalidJsonSchema, "invalid-json-schema"),
+            (Rule::IconSrc, "icon-src"),
+            (Rule::InsecureHttpAllow, "insecure-http-allow"),
+            (Rule::InvalidHttpAllow, "invalid-http-allow"),
+            (Rule::RemoteUrl, "remote-url"),
+            (Rule::RemoteFs, "remote-fs"),
+            (Rule::RemoteCommands, "remote-commands"),
+            (Rule::CommandsNeedFs, "commands-need-fs"),
+            (Rule::WorkflowShape, "workflow-shape"),
+            (Rule::WorkflowGraph, "workflow-graph"),
+            (Rule::Model, "model"),
+        ];
+        for (rule, code) in cases {
+            assert_eq!(rule.to_string(), code);
+        }
+    }
+
+    #[test]
+    fn displays_every_violation() {
+        let violations = ManifestViolations::new(vec![
+            ManifestViolation {
+                path: String::new(),
+                rule: Rule::ManifestSchema,
+                message: "bad root".into(),
+            },
+            ManifestViolation {
+                path: "/tools/0/name".into(),
+                rule: Rule::ReservedToolName,
+                message: "reserved".into(),
+            },
+        ]);
+        assert_eq!(
+            violations.to_string(),
+            "invalid manifest (2 violations)\n  /: bad root [manifest-schema]\n  \
+             /tools/0/name: reserved [reserved-tool-name]"
+        );
+        assert_eq!(violations.as_slice().len(), 2);
+        assert_eq!(violations.into_vec()[1].rule, Rule::ReservedToolName);
+    }
+
+    #[test]
+    fn pointer_escapes_tokens() {
+        assert_eq!(pointer("", "tools"), "/tools");
+        assert_eq!(pointer("/tools", 3), "/tools/3");
+        assert_eq!(pointer("/_meta", "a/b~c"), "/_meta/a~1b~0c");
+    }
+}

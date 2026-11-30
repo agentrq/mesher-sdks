@@ -1,0 +1,44 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/mesher-manifest",
+    "crates/mesher-sdk",
+    "crates/mesher-sdk-macros",
+    "crates/mesher-hook-sdk",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0"
+repository = "https://github.com/agentrq/mesher-sdks"
+publish = false
+
+[workspace.dependencies]
+mesher-manifest = { path = "crates/mesher-manifest" }
+mesher-sdk-macros = { path = "crates/mesher-sdk-macros" }
+
+base64 = "0.23"
+hmac = "0.13"
+semver = { version = "1", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde-saphyr = { version = "2.2.0", default-features = false, features = ["deserialize"] }
+sha2 = "0.11"
+url = "2"
+wasip2 = "2"
+wit-bindgen = "0.63"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+
+[profile.dev]
+debug = false
