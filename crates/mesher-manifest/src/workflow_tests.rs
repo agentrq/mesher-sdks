@@ -1,0 +1,167 @@
+// Copyright 2026 Contextual, Inc. https://mesher.sh
+// This notice may not be modified or removed.
+// SPDX-License-Identifier: Apache-2.0
+
+use serde_json::json;
+
+use super::*;
+
+fn step(name: &str, ok: &[&str], err: &[&str]) -> StepSpec {
+    StepSpec {
+        name: name.into(),
+        title: None,
+        description: None,
+        ok: ok.iter().map(|s| (*s).to_owned()).collect(),
+        err: err.iter().map(|s| (*s).to_owned()).collect(),
+        retries: 0,
+    }
+}
+
+fn spec() -> WorkflowSpec {
+    WorkflowSpec {
+        start: "fetch".into(),
+        input: None,
+        steps: vec![
+            step("fetch", &["digest"], &["report"]),
+            step("digest", &[], &["report"]),
+            step("report", &[], &[]),
+        ],
+    }
+}
+
+#[test]
+fn a_graph_that_hangs_together_has_no_violations() {
+    assert_eq!(spec().violations().len(), 0);
+    assert_eq!(spec().step("digest").unwrap().err, ["report"]);
+    assert!(spec().step("nope").is_none());
+}
+
+#[test]
+fn every_way_a_graph_can_be_wrong_is_reported() {
+    let mut bad = spec();
+    bad.start = "begin".into();
+    bad.steps.push(step("Fetch", &["fetch", "gone"], &["lost"]));
+    bad.steps.push(step("fetch", &[], &[]));
+    let found = bad.violations();
+    let at = |path: &str| found.iter().any(|(p, _)| p == path);
+    assert!(at("/start"), "{found:?}");
+    assert!(at("/steps/3/name"), "a bad name: {found:?}");
+    assert!(at("/steps/4/name"), "a repeated name: {found:?}");
+    assert!(at("/steps/3/ok/1"), "{found:?}");
+    assert!(at("/steps/3/err/0"), "{found:?}");
+    // With no start there is nothing to reach from: no reachability noise.
+    assert!(!at("/steps/0"), "{found:?}");
+}
+
+#[test]
+fn a_step_nothing_leads_to_is_reported() {
+    let mut bad = spec();
+    bad.steps.push(step("orphan", &["report"], &[]));
+    let found = bad.violations();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "/steps/3");
+    assert!(found[0].1.contains("can never run"));
+}
+
+#[test]
+fn cycles_are_fine_and_do_not_loop_the_check() {
+    let mut cyclic = spec();
+    cyclic.steps[1].ok = vec!["fetch".into()];
+    assert_eq!(cyclic.violations().len(), 0);
+}
+
+#[test]
+fn the_step_count_is_bounded() {
+    let empty = WorkflowSpec {
+        start: "a".into(),
+        input: None,
+        steps: Vec::new(),
+    };
+    assert!(empty.violations().iter().any(|(p, _)| p == "/steps"));
+    let mut many = spec();
+    for n in 0..MAX_STEPS {
+        many.steps.push(step(&format!("s{n}"), &[], &[]));
+    }
+    assert!(many.violations().iter().any(|(p, _)| p == "/steps"));
+}
+
+#[test]
+fn names_are_rust_function_names() {
+    for good in ["a", "fetch_all", "step2", &"a".repeat(STEP_NAME_MAX_LEN)] {
+        assert!(valid_name(good), "{good}");
+    }
+    for bad in [
+        "",
+        "Fetch",
+        "2step",
+        "fetch-all",
+        "fetch all",
+        &"a".repeat(STEP_NAME_MAX_LEN + 1),
+    ] {
+        assert!(!valid_name(bad), "{bad}");
+    }
+}
+
+#[test]
+fn the_text_lists_each_step_and_where_it_leads() {
+    let mut spec = spec();
+    spec.steps[0].title = Some("Fetch".into());
+    assert_eq!(
+        spec.text("digest"),
+        "workflow digest\nstart: fetch\n\n\
+         fetch  (Fetch)\n  ok  -> digest\n  err -> report\n\n\
+         digest\n  ok  -> end\n  err -> report\n\n\
+         report\n  ok  -> end\n  err -> fail\n"
+    );
+}
+
+#[test]
+fn the_spec_round_trips_through_json() {
+    let raw = json!({
+        "start": "a",
+        "input": {"type": "object"},
+        "steps": [{"name": "a", "title": "A", "description": "d", "ok": ["a"], "err": []}]
+    });
+    let spec: WorkflowSpec = serde_json::from_value(raw).unwrap();
+    assert_eq!(spec.input, Some(json!({"type": "object"})));
+    let back = serde_json::to_value(&spec).unwrap();
+    assert_eq!(
+        back["steps"][0],
+        json!({"name": "a", "title": "A", "description": "d", "ok": ["a"]})
+    );
+}
+
+#[test]
+fn a_step_retries_at_most_three_times() {
+    let mut ok = spec();
+    ok.steps[0].retries = MAX_RETRIES;
+    assert_eq!(ok.violations().len(), 0);
+    let mut bad = spec();
+    bad.steps[1].retries = MAX_RETRIES + 1;
+    let found = bad.violations();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "/steps/1/retries");
+    assert!(found[0].1.contains("over the limit of 3"), "{found:?}");
+}
+
+#[test]
+fn retries_wait_one_two_four_seconds() {
+    let delays: Vec<u64> = (1..=3).map(retry_delay_secs).collect();
+    assert_eq!(delays, [1, 2, 4]);
+    assert_eq!(retry_delay_secs(0), 1);
+}
+
+#[test]
+fn retries_show_in_the_text_and_the_json_only_when_set() {
+    let mut retrying = spec();
+    retrying.steps[0].retries = 2;
+    assert!(
+        retrying
+            .text("digest")
+            .contains("fetch\n  ok  -> digest\n  err -> report\n  retries 2")
+    );
+    assert!(!spec().text("digest").contains("retries"));
+    let json = serde_json::to_value(&retrying).unwrap();
+    assert_eq!(json["steps"][0]["retries"], 2);
+    assert!(json["steps"][1].get("retries").is_none());
+}
