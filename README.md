@@ -29,7 +29,7 @@ toolchain is pinned in `rust-toolchain.toml`.
 Every source file starts with:
 
 ```rust
-// Copyright 2026 Contextual, Inc. https://agentrq.com
+// Copyright 2026 Contextual, Inc. https://mesher.sh
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: Apache-2.0
 ```
