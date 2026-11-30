@@ -37,20 +37,3 @@ jobs:
         with:
           tool: cargo-deny
       - run: scripts/ci.sh deny
-
-  # The licences of the dependencies a pull request adds or changes, as GitHub
-  # sees them (the same allowlist as deny.toml).
-  licences:
-    name: New dependencies have allowed licences
-    if: ${{ github.event_name == 'pull_request' }}
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Review dependency changes
-        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
-        with:
-          # Licences only: vulnerabilities are cargo-deny's and Dependabot's job.
-          vulnerability-check: false
-          allow-licenses: >-
-            Apache-2.0, Apache-2.0 WITH LLVM-exception, BSD-2-Clause,
-            BSD-3-Clause, BSL-1.0, CC0-1.0, CDLA-Permissive-2.0, ISC, MIT,
-            MIT-0, Unicode-3.0, Zlib
