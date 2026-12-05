@@ -42,12 +42,60 @@ fn a_manifest_is_written_as_the_host_reads_it() {
     assert_eq!(read, Manifest::new("x", "1").event("e", ""));
 }
 
+#[test]
+fn a_manifest_carries_an_icon_placeholders_and_provider_secrets() {
+    let manifest = Manifest::new("x", "1")
+        .icon(svg_icon("<svg/>"))
+        .input(
+            Input::string("secret", "Client Secret")
+                .from_provider()
+                .required(),
+        )
+        .input(
+            Input::array("branches", "Branches", InputType::String).placeholder("main, release/*"),
+        )
+        .event("e", "");
+    assert_eq!(
+        serde_json::to_value(&manifest).unwrap(),
+        json!({
+            "abiVersion": 1, "name": "x", "version": "1",
+            "icon": "data:image/svg+xml;base64,PHN2Zy8+",
+            "inputs": [
+                { "name": "secret", "label": "Client Secret", "type": "string",
+                  "secret": true, "fromProvider": true, "required": true },
+                { "name": "branches", "label": "Branches", "placeholder": "main, release/*",
+                  "type": "array", "items": "string" }
+            ],
+            "events": [{ "name": "e" }]
+        })
+    );
+    assert_eq!(png_icon(&[0x89, b'P']), "data:image/png;base64,iVA=");
+}
+
+#[test]
+fn subjects_are_one_short_line() {
+    assert_eq!(
+        subject("  Jira issue\n ABC-1\t done "),
+        "Jira issue ABC-1 done"
+    );
+    let long = "é".repeat(MAX_SUBJECT_LENGTH);
+    assert_eq!(subject(&long), long);
+    let cut = subject(&format!("{long}x"));
+    assert_eq!(cut.chars().count(), MAX_SUBJECT_LENGTH);
+    assert!(cut.ends_with("é…"), "{cut}");
+    let event = EventOut::new("e", Value::Null).subject("GH  I#1\nTitle");
+    assert_eq!(
+        serde_json::to_value(event).unwrap(),
+        json!({ "name": "e", "subject": "GH I#1 Title" })
+    );
+}
+
 fn input(request: &Value) -> HandleInput {
     serde_json::from_value(json!({
         "abiVersion": 1,
         "registrationId": "r1",
         "request": request,
-        "inputs": { "token": "s3cret", "limit": 3 },
+        "inputs": { "token": "s3cret", "limit": 3, "labels": ["bug", 1, "p1"] },
         "now": "2026-01-01T00:00:00Z"
     }))
     .unwrap()
@@ -71,6 +119,9 @@ fn a_request_reads_its_headers_query_and_body() {
     assert_eq!(input.input_str("token"), Some("s3cret"));
     assert_eq!(input.input_str("limit"), None);
     assert_eq!(input.input_str("missing"), None);
+    assert_eq!(input.input_strs("labels"), ["bug", "p1"]);
+    assert_eq!(input.input_strs("token"), [] as [&str; 0]);
+    assert_eq!(input.input_strs("missing"), [] as [&str; 0]);
 
     let text = Request {
         body: b"plain".to_vec(),
@@ -249,4 +300,12 @@ fn secrets_compare_in_constant_time_and_sign_with_hmac() {
         hmac_sha256_hex(b"Jefe", b"what do ya want for nothing?"),
         "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
     );
+    let signature = "5BDCC146BF60754E6A042426089575C75A003F089D2739839DEC58B964EC3843";
+    assert!(valid_hmac_sha256(
+        b"Jefe",
+        b"what do ya want for nothing?",
+        signature
+    ));
+    assert!(!valid_hmac_sha256(b"Jefe", b"what do ya want?", signature));
+    assert!(!valid_hmac_sha256(b"", b"", &hmac_sha256_hex(b"", b"")));
 }
