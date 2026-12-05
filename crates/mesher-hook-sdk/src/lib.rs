@@ -43,6 +43,7 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 
+use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -67,6 +68,10 @@ pub struct Manifest {
     /// What the hook is for, at most 512 bytes.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
+    /// The image a host shows beside the hook: a base64 `data:` URI of an
+    /// SVG or PNG, at most 16 KiB ([`svg_icon`], [`png_icon`]).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon: String,
     /// What a registration gives it: at least one required secret, at most 32.
     #[serde(default)]
     pub inputs: Vec<Input>,
@@ -84,6 +89,7 @@ impl Manifest {
             name: name.into(),
             version: version.into(),
             description: String::new(),
+            icon: String::new(),
             inputs: Vec::new(),
             events: Vec::new(),
         }
@@ -93,6 +99,13 @@ impl Manifest {
     #[must_use]
     pub fn description(mut self, description: impl Into<String>) -> Self {
         self.description = description.into();
+        self
+    }
+
+    /// With the icon `icon`, a `data:` URI ([`svg_icon`], [`png_icon`]).
+    #[must_use]
+    pub fn icon(mut self, icon: impl Into<String>) -> Self {
+        self.icon = icon.into();
         self
     }
 
@@ -124,6 +137,10 @@ pub struct Input {
     /// What a person is asked.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub label: String,
+    /// An example a registration form shows in the empty field, such as
+    /// `main, release/*` for a list of branches.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub placeholder: String,
     /// The value's type.
     #[serde(rename = "type")]
     pub kind: InputType,
@@ -133,6 +150,10 @@ pub struct Input {
     /// Never shown again once stored. Only a string can be.
     #[serde(default, skip_serializing_if = "is_false")]
     pub secret: bool,
+    /// A secret the provider issues (a Sentry integration's client secret,
+    /// say): a form asks for it to be pasted rather than offering to make one.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub from_provider: bool,
     /// A registration must give it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub required: bool,
@@ -143,9 +164,11 @@ impl Input {
         Self {
             name: name.into(),
             label: label.into(),
+            placeholder: String::new(),
             kind,
             items: None,
             secret: false,
+            from_provider: false,
             required: false,
         }
     }
@@ -181,6 +204,21 @@ impl Input {
     #[must_use]
     pub fn secret(mut self) -> Self {
         self.secret = true;
+        self
+    }
+
+    /// A secret the provider issues, to be pasted, not made up.
+    #[must_use]
+    pub fn from_provider(mut self) -> Self {
+        self.secret = true;
+        self.from_provider = true;
+        self
+    }
+
+    /// With the example `placeholder` shown in the empty field.
+    #[must_use]
+    pub fn placeholder(mut self, placeholder: impl Into<String>) -> Self {
+        self.placeholder = placeholder.into();
         self
     }
 
@@ -287,6 +325,16 @@ impl HandleInput {
     pub fn input_str(&self, name: &str) -> Option<&str> {
         self.inputs.get(name)?.as_str()
     }
+
+    /// The text items of the array input `name`; none when it is missing or
+    /// not an array.
+    #[must_use]
+    pub fn input_strs(&self, name: &str) -> Vec<&str> {
+        self.inputs
+            .get(name)
+            .and_then(Value::as_array)
+            .map_or_default(|items| items.iter().filter_map(Value::as_str).collect())
+    }
 }
 
 /// A question an agent may have about an event, answered up front.
@@ -308,6 +356,10 @@ pub struct EventOut {
     /// at most 255 bytes.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub dedup_key: String,
+    /// A one-line name for the event, such as `Jira issue ABC-1234`, that a
+    /// task's title may take: at most [`MAX_SUBJECT_LENGTH`] characters.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub subject: String,
     /// What it carries.
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub payload: Value,
@@ -323,6 +375,7 @@ impl EventOut {
         Self {
             name: name.into(),
             dedup_key: String::new(),
+            subject: String::new(),
             payload,
             faq: Vec::new(),
         }
@@ -332,6 +385,14 @@ impl EventOut {
     #[must_use]
     pub fn dedup_key(mut self, key: impl Into<String>) -> Self {
         self.dedup_key = key.into();
+        self
+    }
+
+    /// With the subject `text`, made one line of at most
+    /// [`MAX_SUBJECT_LENGTH`] characters by [`subject`].
+    #[must_use]
+    pub fn subject(mut self, text: &str) -> Self {
+        self.subject = subject(text);
         self
     }
 
@@ -457,6 +518,46 @@ pub fn dispatch(
 #[must_use]
 pub fn equal(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |diff, (x, y)| diff | (x ^ y)) == 0
+}
+
+/// Whether `signature` is the hex HMAC-SHA256 of `message` under `secret`,
+/// in any case, compared in constant time. An empty secret never matches.
+#[must_use]
+pub fn valid_hmac_sha256(secret: &[u8], message: &[u8], signature: &str) -> bool {
+    !secret.is_empty()
+        && equal(
+            hmac_sha256_hex(secret, message).as_bytes(),
+            signature.to_ascii_lowercase().as_bytes(),
+        )
+}
+
+/// The longest subject a host takes, in characters.
+pub const MAX_SUBJECT_LENGTH: usize = 76;
+
+/// `text` as an event's subject: its runs of whitespace, line breaks
+/// included, made single spaces, and cut to [`MAX_SUBJECT_LENGTH`]
+/// characters, ending in `…` when it was cut.
+#[must_use]
+pub fn subject(text: &str) -> String {
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if words.chars().count() <= MAX_SUBJECT_LENGTH {
+        return words;
+    }
+    let mut cut: String = words.chars().take(MAX_SUBJECT_LENGTH - 1).collect();
+    cut.push('…');
+    cut
+}
+
+/// An SVG image as a manifest's icon.
+#[must_use]
+pub fn svg_icon(svg: &str) -> String {
+    format!("data:image/svg+xml;base64,{}", STANDARD.encode(svg))
+}
+
+/// A PNG image as a manifest's icon.
+#[must_use]
+pub fn png_icon(png: &[u8]) -> String {
+    format!("data:image/png;base64,{}", STANDARD.encode(png))
 }
 
 /// The HMAC-SHA256 of `message` under `key`, in lowercase hex, as GitHub's
