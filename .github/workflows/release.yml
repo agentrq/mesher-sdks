@@ -1,0 +1,50 @@
+# Copyright 2026 Contextual, Inc. https://mesher.sh
+# This notice may not be modified or removed.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Release
+
+# A v* tag publishes the library crates (mesher-manifest, mesher-sdk-macros,
+# mesher-sdk, mesher-hook-sdk) to crates.io with trusted publishing: GitHub's
+# OIDC token is exchanged for a crates.io token that lives 30 minutes, so no
+# API token is stored here. Each crate trusts this repository and this
+# workflow file in its crates.io settings (CONTRIBUTING.md#releasing).
+#
+# scripts/publish.sh checks that the tag names the crates' version and skips
+# a crate already published at it, so a run that failed part-way can be run
+# again (re-run the job, or delete and push the tag again). No
+# workflow_dispatch: a release is a tag, and a run from a branch has none.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  publish:
+    name: Publish to crates.io
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      # The same package check as CI, on the tagged commit: each crate built
+      # from its package on its wasm target.
+      - run: scripts/ci.sh package
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: auth
+      - run: scripts/publish.sh
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

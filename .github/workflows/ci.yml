@@ -49,3 +49,13 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: scripts/ci.sh test
+
+  # The docs as docs.rs builds them, and each crate as crates.io gets it:
+  # packaged alone and built from the package on its wasm target.
+  doc-package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: scripts/ci.sh doc package

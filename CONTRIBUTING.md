@@ -50,3 +50,48 @@ credit you as reporter.
 We read it and reply on the issue. If we are aligned, we pick up the
 implementation; you do not need to write the code. If we are not, we say so
 and why; the issue still stays useful as a record of something we considered.
+
+## Releasing
+
+The library crates (`mesher-manifest`, `mesher-sdk-macros`, `mesher-sdk`,
+`mesher-hook-sdk`) share one version, `workspace.package.version` in
+`Cargo.toml`, and go to crates.io together. `hooks/generic` is a binary
+mesher.sh embeds and is never published (`publish = false`).
+
+To release:
+
+1. Bump `workspace.package.version` and the `version` of each path entry in
+   `[workspace.dependencies]` to the same value (crates.io drops the path and
+   keeps the version), run `cargo check` so `Cargo.lock` follows, and merge it.
+2. Tag the merge commit `v<version>` and push the tag:
+   `git tag v0.2.0 && git push origin v0.2.0`.
+
+`.github/workflows/release.yml` runs on the tag: `scripts/ci.sh package`, then
+[`rust-lang/crates-io-auth-action`](https://github.com/rust-lang/crates-io-auth-action)
+swaps the job's GitHub OIDC token (`id-token: write`) for a crates.io token
+that lives 30 minutes, and `scripts/publish.sh` publishes. No crates.io token
+is stored in this repository. `scripts/publish.sh` refuses a tag that does not
+name the crates' version and skips a crate already published at it, so a run
+that failed part-way can be re-run. `scripts/publish.sh --dry-run` packages and
+verifies everything without uploading.
+
+### Setting up a new crate
+
+crates.io sets up trusted publishing only on a crate that exists, so the first
+release of a new crate is made by hand, by an owner of the crates, from a
+clean checkout of the commit to release:
+
+```sh
+cargo login              # an API token with the publish-new scope
+scripts/publish.sh
+```
+
+Then, for each new crate on crates.io:
+
+- Settings > Trusted Publishing > Add: GitHub, repository
+  `agentrq/mesher-sdks`, workflow `release.yml`, no environment;
+- `cargo owner --add github:agentrq:<team> <crate>`, so the crate does not
+  depend on one person's account.
+
+Revoke the API token afterwards; the workflow publishes every release after
+that.

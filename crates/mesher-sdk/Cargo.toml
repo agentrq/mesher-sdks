@@ -6,10 +6,19 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-publish.workspace = true
+homepage.workspace = true
+documentation = "https://docs.rs/mesher-sdk"
+readme = "README.md"
+keywords = ["mesher", "mcp", "wasm", "component-model", "connector"]
+categories = ["wasm", "api-bindings", "development-tools"]
 
 [lints]
 workspace = true
+
+[package.metadata.docs.rs]
+# The WIT bindings are wasm32-only; the host target documents the rest of the
+# API, which is what connector code uses.
+targets = ["x86_64-unknown-linux-gnu"]
 
 [dependencies]
 mesher-sdk-macros.workspace = true
