@@ -12,6 +12,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::taxonomy::Classification;
 use crate::workflow::WorkflowSpec;
 use crate::{ConnectorId, McpRevision, OAuthScope};
 
@@ -44,6 +45,11 @@ pub struct Manifest {
     /// What the connector does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// The slug of the [`Group`](crate::taxonomy::Group) it is filed under.
+    pub group: String,
+    /// The slug of the [`Category`](crate::taxonomy::Category) of that
+    /// group it is filed under.
+    pub category: String,
     /// Guidance for the model using the connector: when to call it, how its
     /// tools fit together, and any conventions it follows. The public
     /// catalogue lists only connectors that carry instructions.
@@ -97,6 +103,14 @@ pub struct Manifest {
 }
 
 impl Manifest {
+    /// Where it is filed: its group and category, or `None` when they are
+    /// not in [`GROUPS`](crate::taxonomy::GROUPS), which
+    /// [`Manifest::from_json`] never lets through.
+    #[must_use]
+    pub fn classification(&self) -> Option<Classification> {
+        Classification::parse(&self.group, &self.category).ok()
+    }
+
     /// Whether this is a workflow rather than a connector.
     #[must_use]
     pub fn is_workflow(&self) -> bool {

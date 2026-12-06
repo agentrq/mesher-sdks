@@ -18,8 +18,8 @@ The four library crates are on crates.io:
 
 ```toml
 [dependencies]
-mesher-sdk = "0.1"        # connectors and workflows
-mesher-hook-sdk = "0.1"   # webhook hooks
+mesher-sdk = "0.2"        # connectors and workflows
+mesher-hook-sdk = "0.2"   # webhook hooks
 ```
 
 `mesher-sdk-macros` and `mesher-manifest` come with `mesher-sdk`. To build

@@ -9,6 +9,7 @@ use std::collections::HashSet;
 
 use serde_json::{Map, Value};
 
+use crate::taxonomy::{Classification, InvalidClassification};
 use crate::violation::pointer;
 use crate::workflow::WorkflowSpec;
 use crate::{
@@ -138,6 +139,7 @@ pub fn validate(raw: &Value, schemas: &dyn SchemaValidator) -> Vec<ManifestViola
     };
     check.connector_id(root);
     check.semver(root);
+    check.classification(root);
     check.implementation(root);
     check.icons("", root);
     check.tools(root);
@@ -200,6 +202,25 @@ impl Checker<'_> {
                 Rule::Semver,
                 format!("{version:?} is not a semantic version: {err}"),
             );
+        }
+    }
+
+    /// Checks that `group` and `category` name a group and one of its
+    /// categories. Whether they are there, and strings, is the schema's to
+    /// say.
+    fn classification(&mut self, root: &Map<String, Value>) {
+        let (Some(Value::String(group)), Some(Value::String(category))) =
+            (root.get("group"), root.get("category"))
+        else {
+            return;
+        };
+        if let Err(err) = Classification::parse(group, category) {
+            let path = if matches!(err, InvalidClassification::Group(_)) {
+                "/group"
+            } else {
+                "/category"
+            };
+            self.push(path.into(), Rule::Classification, err.to_string());
         }
     }
 

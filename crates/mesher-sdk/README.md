@@ -6,12 +6,14 @@ server and as a command-line app.
 
 ```toml
 [dependencies]
-mesher-sdk = "0.1"
+mesher-sdk = "0.2"
 ```
 
 A connector implements `Connector`, exports it with `export_connector!` and
 embeds its manifest with `manifest!`, which checks `manifest.json` against
-the host's rules at build time:
+the host's rules at build time (among them: a `group` and one of its
+`category` slugs, from the table in
+[`mesher-manifest`](https://crates.io/crates/mesher-manifest)):
 
 ```rust,ignore
 use mesher_sdk::{Connector, ConnectorError, ToolRequest, ToolResponse};
