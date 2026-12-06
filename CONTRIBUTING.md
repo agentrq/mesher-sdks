@@ -78,20 +78,23 @@ verifies everything without uploading.
 ### Setting up a new crate
 
 crates.io sets up trusted publishing only on a crate that exists, so the first
-release of a new crate is made by hand, by an owner of the crates, from a
-clean checkout of the commit to release:
+release of a new crate goes through a short-lived API token instead. The
+workflow still does the upload:
 
-```sh
-cargo login              # an API token with the publish-new scope
-scripts/publish.sh
-```
+1. On crates.io, Account Settings > API Tokens > New Token, signed in as the
+   account that should own the crates: expiry 7 days, scopes `publish-new` and
+   `publish-update`, crates `mesher-*`.
+2. Store it as the repository secret `CRATES_IO_BOOTSTRAP_TOKEN`:
+   `gh secret set CRATES_IO_BOOTSTRAP_TOKEN -R agentrq/mesher-sdks`.
+3. Push the release tag. While the secret is set, `release.yml` publishes with
+   it and skips the OIDC exchange (the run carries a warning saying so).
+4. For each new crate on crates.io: Settings > Trusted Publishing > Add:
+   GitHub, repository `agentrq/mesher-sdks`, workflow `release.yml`, no
+   environment. Then `cargo owner --add github:agentrq:<team> <crate>`, so
+   the crate does not depend on one person's account.
+5. Delete the secret (`gh secret delete CRATES_IO_BOOTSTRAP_TOKEN -R
+   agentrq/mesher-sdks`) and revoke the token. Every release after that
+   uses trusted publishing alone.
 
-Then, for each new crate on crates.io:
-
-- Settings > Trusted Publishing > Add: GitHub, repository
-  `agentrq/mesher-sdks`, workflow `release.yml`, no environment;
-- `cargo owner --add github:agentrq:<team> <crate>`, so the crate does not
-  depend on one person's account.
-
-Revoke the API token afterwards; the workflow publishes every release after
-that.
+By hand instead: `cargo login` with the same token, then `scripts/publish.sh`
+from a clean checkout of the tagged commit.

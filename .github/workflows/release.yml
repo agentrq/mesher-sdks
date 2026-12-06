@@ -10,6 +10,12 @@ name: Release
 # API token is stored here. Each crate trusts this repository and this
 # workflow file in its crates.io settings (CONTRIBUTING.md#releasing).
 #
+# crates.io sets up trusted publishing only on a crate that exists, so the
+# first release of a new crate uses the repository secret
+# CRATES_IO_BOOTSTRAP_TOKEN instead: a short-lived API token scoped to the
+# crates (publish-new). While that secret is set it is used and the OIDC
+# exchange is skipped; delete it once trusted publishing is set up.
+#
 # scripts/publish.sh checks that the tag names the crates' version and skips
 # a crate already published at it, so a run that failed part-way can be run
 # again (re-run the job, or delete and push the tag again). No
@@ -42,9 +48,23 @@ jobs:
       # The same package check as CI, on the tagged commit: each crate built
       # from its package on its wasm target.
       - run: scripts/ci.sh package
+      # Only whether the bootstrap secret is set: the secret itself reaches
+      # no step before the publish.
+      - name: Bootstrap token or trusted publishing
+        id: mode
+        env:
+          BOOTSTRAP: ${{ secrets.CRATES_IO_BOOTSTRAP_TOKEN }}
+        run: |
+          if [ -n "$BOOTSTRAP" ]; then
+            echo "bootstrap=true" >> "$GITHUB_OUTPUT"
+            echo "::warning::Publishing with CRATES_IO_BOOTSTRAP_TOKEN. Once every crate has trusted publishing set up, delete the secret and revoke the token."
+          else
+            echo "bootstrap=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        if: steps.mode.outputs.bootstrap != 'true'
         id: auth
       - run: scripts/publish.sh
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          CARGO_REGISTRY_TOKEN: ${{ steps.mode.outputs.bootstrap == 'true' && secrets.CRATES_IO_BOOTSTRAP_TOKEN || steps.auth.outputs.token }}
