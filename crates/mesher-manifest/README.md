@@ -12,6 +12,23 @@ come in through a `SchemaValidator`:
 let violations = mesher_manifest::validate(&manifest_json, &my_schema_validator);
 ```
 
+Every manifest files its connector under one group and one of that group's
+categories, by slug, such as `"group": "ai", "category": "machine-learning"`.
+The table is `mesher_manifest::taxonomy::GROUPS`; nothing else is accepted:
+
+| Group | Categories |
+| --- | --- |
+| `productivity` (Work & productivity) | `documents`, `cloud-storage`, `email`, `communication`, `calendar`, `project-management`, `customer-support`, `hr`, `automation` |
+| `sales-marketing` (Sales & marketing) | `crm`, `marketing` |
+| `finance` (Finance) | `payments`, `finance`, `crypto` |
+| `commerce` (Commerce) | `ecommerce`, `local-business`, `real-estate` |
+| `ai` (AI & Machine Learning) | `ai`, `video-audio`, `design`, `machine-learning` |
+| `software` (Software & data) | `developer-tools`, `cloud-platforms`, `databases`, `security`, `search`, `iot` |
+| `data` (Public data & learning) | `government-legal`, `health`, `education`, `news` |
+| `travel` (Travel & entertainment) | `travel`, `entertainment` |
+| `utilities` (Utilities) | `utilities` |
+| `social-media` (Social media) | `social-media` |
+
 Connector authors do not need this crate directly: `mesher-sdk`'s
 `manifest!` runs it at build time.
 

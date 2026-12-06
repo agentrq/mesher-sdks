@@ -17,6 +17,9 @@ pub enum Rule {
     ConnectorId,
     /// `version` is not a semantic version.
     Semver,
+    /// `group` and `category` are not a group and one of its categories in
+    /// [`GROUPS`](crate::taxonomy::GROUPS).
+    Classification,
     /// A tool name is reserved by the command grammar.
     ReservedToolName,
     /// A tool name is not camelCase or is longer than 64 characters.
@@ -65,6 +68,7 @@ impl fmt::Display for Rule {
             Self::McpSchema(revision) => return write!(f, "mcp-schema-{revision}"),
             Self::ConnectorId => "connector-id",
             Self::Semver => "semver",
+            Self::Classification => "classification",
             Self::ReservedToolName => "reserved-tool-name",
             Self::ToolNameFormat => "tool-name-format",
             Self::DuplicateName => "duplicate-name",
@@ -168,6 +172,7 @@ mod tests {
             ),
             (Rule::ConnectorId, "connector-id"),
             (Rule::Semver, "semver"),
+            (Rule::Classification, "classification"),
             (Rule::ReservedToolName, "reserved-tool-name"),
             (Rule::ToolNameFormat, "tool-name-format"),
             (Rule::DuplicateName, "duplicate-name"),

@@ -147,8 +147,7 @@ mod tests {
 
     use super::*;
 
-    const ECHO: &str =
-        r#"{"manifestVersion":1,"mcpVersion":"2025-11-25","name":"echo","version":"0.1.0"}"#;
+    const ECHO: &str = r#"{"manifestVersion":1,"mcpVersion":"2025-11-25","name":"echo","group":"utilities","category":"utilities","version":"0.1.0"}"#;
 
     /// A fresh directory holding `manifest.json` with `contents`.
     fn dir_with(name: &str, contents: &str) -> PathBuf {
@@ -226,11 +225,12 @@ mod tests {
     fn reports_every_domain_violation() {
         let dir = dir_with(
             "rules",
-            r#"{"manifestVersion":1,"mcpVersion":"2025-11-25","name":"Bad Name","version":"one"}"#,
+            r#"{"manifestVersion":1,"mcpVersion":"2025-11-25","name":"Bad Name","group":"utilities","category":"nope","version":"one"}"#,
         );
         let code = expand_or_error(r#""manifest.json""#, Some(&dir));
-        assert!(code.contains("invalid manifest (2 violations)"), "{code}");
+        assert!(code.contains("invalid manifest (3 violations)"), "{code}");
         assert!(code.contains("/name: "), "{code}");
+        assert!(code.contains("/category: "), "{code}");
         assert!(code.contains("/version: "), "{code}");
     }
 
@@ -238,7 +238,7 @@ mod tests {
     fn reports_a_shape_the_model_rejects() {
         let dir = dir_with(
             "model",
-            r#"{"manifestVersion":1,"mcpVersion":"2025-11-25","name":"echo","version":"0.1.0","extra":true}"#,
+            r#"{"manifestVersion":1,"mcpVersion":"2025-11-25","name":"echo","group":"utilities","category":"utilities","version":"0.1.0","extra":true}"#,
         );
         let code = expand_or_error(r#""manifest.json""#, Some(&dir));
         assert!(code.contains("unknown field `extra`"), "{code}");

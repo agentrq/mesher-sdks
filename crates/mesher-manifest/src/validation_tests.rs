@@ -60,6 +60,8 @@ fn good() -> Value {
         "manifestVersion": 1,
         "mcpVersion": "2026-07-28",
         "name": "gmail",
+        "group": "productivity",
+        "category": "email",
         "title": "Gmail",
         "version": "0.1.0-beta.1+build.5",
         "description": "Read and send Gmail messages",
@@ -242,6 +244,30 @@ fn rules_table() {
             vec![(Rule::Semver, "/version")],
         ),
         ("semver ok", vec![("/version", json!("10.20.30"))], vec![]),
+        // Classification.
+        (
+            "unknown group",
+            vec![("/group", json!("games"))],
+            vec![(Rule::Classification, "/group")],
+        ),
+        (
+            "category of another group",
+            vec![("/category", json!("crm"))],
+            vec![(Rule::Classification, "/category")],
+        ),
+        (
+            "another group and one of its categories",
+            vec![
+                ("/group", json!("sales-marketing")),
+                ("/category", json!("crm")),
+            ],
+            vec![],
+        ),
+        (
+            "a list of categories is left to the schema",
+            vec![("/category", json!(["email", "calendar"]))],
+            vec![],
+        ),
         // Reserved tool names, case-insensitively.
         (
             "reserved auth",
@@ -967,6 +993,8 @@ fn workflow_manifest() -> Value {
         "manifestVersion": 1,
         "mcpVersion": "2026-07-28",
         "name": "digest",
+        "group": "productivity",
+        "category": "automation",
         "version": "0.1.0",
         "workflow": {
             "start": "fetch",
@@ -976,6 +1004,48 @@ fn workflow_manifest() -> Value {
             ]
         }
     })
+}
+
+#[test]
+fn a_manifest_is_filed_under_one_group_and_category() {
+    let schemas = FakeSchemas::default();
+    let manifest = Manifest::from_json(&good(), &schemas).unwrap();
+    let filed = manifest.classification().unwrap();
+    assert_eq!(
+        (filed.group.slug, filed.category.slug),
+        ("productivity", "email")
+    );
+    let mut unfiled = manifest.clone();
+    unfiled.category = "crm".into();
+    assert_eq!(unfiled.classification(), None);
+
+    let mut wrong = good();
+    set(&mut wrong, "/group", json!("games"));
+    let messages: Vec<String> = validate(&wrong, &schemas)
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "/group: \"games\" is not a group: use one of productivity, sales-marketing, finance, \
+          commerce, ai, software, data, travel, utilities, social-media [classification]"
+        ]
+    );
+    // Without them the model refuses it, and so does the schema the host
+    // checks first.
+    let mut missing = good();
+    missing.as_object_mut().unwrap().remove("group");
+    let error = Manifest::from_json(&missing, &schemas).unwrap_err();
+    assert!(
+        error.to_string().contains("missing field `group`"),
+        "{error}"
+    );
+    // Several categories are not one: the model takes a single slug.
+    let mut several = good();
+    set(&mut several, "/category", json!(["email", "calendar"]));
+    let error = Manifest::from_json(&several, &schemas).unwrap_err();
+    assert!(error.to_string().contains("expected a string"), "{error}");
 }
 
 #[test]

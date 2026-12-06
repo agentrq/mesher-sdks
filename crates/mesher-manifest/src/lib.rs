@@ -15,6 +15,7 @@ mod manifest;
 mod revision;
 mod scope;
 mod skill;
+pub mod taxonomy;
 mod validation;
 mod violation;
 pub mod workflow;
