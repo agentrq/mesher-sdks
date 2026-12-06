@@ -10,28 +10,36 @@ hooks in Rust, and the WIT interface a connector implements.
 | [`crates/mesher-manifest`](crates/mesher-manifest) | The manifest rules. The host runs the same ones, so a manifest that compiles is one the host accepts. |
 | [`crates/mesher-hook-sdk`](crates/mesher-hook-sdk) | Write webhook hooks: WASI preview1 commands that run on mesher.sh and AgentRQ alike. |
 | [`hooks/generic`](hooks/generic) | The generic hook mesher.sh embeds: any sender that can add a header; checks a shared token and passes the body on. Other hooks (GitHub, Jira, Sentry) live in [agentrq/mesher-hooks](https://github.com/agentrq/mesher-hooks). |
-| [`wit`](wit) | `mesher:connector`, the world a connector implements, with the WASI 0.2.12 packages it uses. |
+| [`crates/mesher-sdk/wit`](crates/mesher-sdk/wit) | `mesher:connector`, the world a connector implements, with the WASI 0.2.12 packages it uses. It ships inside `mesher-sdk`. |
 
 ## Use
 
-The crates are not on crates.io yet. Depend on this repository:
+The four library crates are on crates.io:
 
 ```toml
 [dependencies]
-mesher-sdk = { git = "https://github.com/agentrq/mesher-sdks" }
+mesher-sdk = "0.1"        # connectors and workflows
+mesher-hook-sdk = "0.1"   # webhook hooks
 ```
+
+`mesher-sdk-macros` and `mesher-manifest` come with `mesher-sdk`. To build
+against an unreleased commit, depend on this repository instead:
+`mesher-sdk = { git = "https://github.com/agentrq/mesher-sdks" }`.
 
 ## Develop
 
 `scripts/ci.sh` runs every check a change must pass: formatting, the licence
-notice, clippy (host, `wasm32-wasip2`, `wasm32-wasip1`), the tests and
-`cargo deny check` ([`deny.toml`](deny.toml): RustSec advisories, an
+notice, clippy (host, `wasm32-wasip2`, `wasm32-wasip1`), the tests, the docs
+(as docs.rs builds them), each crate packaged as crates.io gets it and built
+on its wasm target, and `cargo deny check` ([`deny.toml`](deny.toml): RustSec advisories, an
 Apache-2.0-compatible licence allowlist, bans, crates.io only);
-`scripts/ci.sh fmt clippy` runs only those jobs (`notice fmt clippy test deny`).
+`scripts/ci.sh fmt clippy` runs only those jobs
+(`notice fmt clippy test doc package deny`).
 GitHub Actions runs the same jobs on every pull request and push to `main`
 (`.github/workflows/ci.yml`; `license-review.yml` for `deny`, also weekly).
 Dependabot (`.github/dependabot.yml`) bumps every crate and action weekly.
-The toolchain is pinned in `rust-toolchain.toml`.
+The toolchain is pinned in `rust-toolchain.toml`. Releases go to crates.io
+from a `v*` tag: see [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
 
 Every source file starts with:
 

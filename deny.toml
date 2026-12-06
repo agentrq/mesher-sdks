@@ -37,7 +37,8 @@ confidence-threshold = 0.9
 unused-allowed-license = "allow"
 
 [licenses.private]
-# The workspace crates are not published to a registry.
+# Only hooks/generic (publish = false); the library crates are on crates.io
+# and their licence is checked like any other.
 ignore = true
 
 [bans]

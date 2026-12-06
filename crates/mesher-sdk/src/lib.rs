@@ -2,8 +2,7 @@
 // This notice may not be modified or removed.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Guest-side SDK for writing connectors as `wasm32-wasip2` components
-//! (docs/PLAN.md §6.2, §6.4).
+//! Guest-side SDK for writing connectors as `wasm32-wasip2` components.
 //!
 //! A connector implements [`Connector`], exports it with
 //! [`export_connector!`] and embeds its manifest with [`manifest!`]:
@@ -24,8 +23,8 @@
 //! mesher_sdk::export_connector!(Hello);
 //! ```
 //!
-//! Everything except the raw [`bindings`] also builds for the host, so
-//! connector logic can be unit-tested with `cargo test`.
+//! Everything except the raw `bindings` module (`wasm32` only) also builds
+//! for the host, so connector logic can be unit-tested with `cargo test`.
 
 pub mod content;
 pub mod host;
@@ -76,7 +75,7 @@ pub use types::{
 #[allow(missing_docs, unreachable_pub, clippy::pedantic)]
 pub mod bindings {
     wit_bindgen::generate!({
-        path: "../../wit",
+        path: "wit",
         world: "mesher:connector/connector-with-skills",
         with: {
             "wasi:http/outgoing-handler@0.2.12": wasip2::http::outgoing_handler,

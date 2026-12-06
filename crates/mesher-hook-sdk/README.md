@@ -1,0 +1,44 @@
+# mesher-hook-sdk
+
+Write webhook hooks in Rust. A hook is a WASI preview1 command
+(`wasm32-wasip1`) that a host ([mesher.sh](https://mesher.sh) or AgentRQ)
+runs when a request reaches one of its URLs: it checks the request, usually a
+signature against a secret, and turns it into events.
+
+```toml
+[dependencies]
+mesher-hook-sdk = "0.1"
+```
+
+```rust,no_run
+use mesher_hook_sdk::{EventOut, HandleInput, Input, Manifest, Output, equal};
+
+fn manifest() -> Manifest {
+    Manifest::new("example", "1.0.0")
+        .input(Input::string("token", "Shared secret").secret().required())
+        .event("received", "A request came")
+}
+
+fn handle(input: &HandleInput) -> Output {
+    let token = input.input_str("token").unwrap_or_default();
+    let given = input.request.header("x-token").unwrap_or_default();
+    if !equal(token.as_bytes(), given.as_bytes()) {
+        return Output::reject("wrong token");
+    }
+    Output::accept(vec![EventOut::new("received", input.request.body_json())])
+}
+
+fn main() {
+    std::process::exit(mesher_hook_sdk::run(&manifest(), handle));
+}
+```
+
+Build it with `cargo build --target wasm32-wasip1 --release`. A hook cannot
+reach the network, the files or the environment; it has the clock,
+randomness, 32 MiB of memory and 250 ms.
+[agentrq/mesher-hooks](https://github.com/agentrq/mesher-hooks) has the
+GitHub, Jira and Sentry hooks built on it.
+
+## Licence
+
+[Apache-2.0](LICENSE).
