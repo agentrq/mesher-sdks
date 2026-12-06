@@ -27,6 +27,7 @@
 //! for the host, so connector logic can be unit-tested with `cargo test`.
 
 pub mod content;
+pub mod files;
 pub mod host;
 pub mod http;
 pub mod internal;

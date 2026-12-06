@@ -98,6 +98,40 @@ interface machine {
   mcp: func(tool: string, method: string, params: string) -> result<string, string>;
 }
 
+/// Files the host keeps for the connector's user and serves at a link, for
+/// what a tool makes, such as an image, speech or a video: a tool returns
+/// the link, not the bytes. Each file counts against the profile's file
+/// quota until it expires, when the host deletes it. Errors are messages
+/// for the connector's user.
+interface files {
+  use types.{kv};
+
+  /// A file the host keeps.
+  record file {
+    /// An absolute, unguessable URL that anyone holding it can download
+    /// the file from, without signing in, until it expires.
+    url: string,
+    /// Its media type.
+    mime: string,
+    /// Its size in bytes.
+    size: u64,
+    /// When it expires, in seconds since the Unix epoch.
+    expires-at: u64,
+  }
+
+  /// Keeps `bytes` as a file of media type `mime`.
+  put: func(bytes: list<u8>, mime: string) -> result<file, string>;
+
+  /// Downloads `url` with a GET carrying `headers` into a file, the way
+  /// the connector's own requests go (only allowed origins, with the
+  /// stored credential), but the body goes straight to storage, never
+  /// through the guest's memory, so it may be larger than a response the
+  /// guest could read. The file's media type is `mime`, else the
+  /// response's `content-type`. A response other than 2xx fails with its
+  /// status and the start of its body.
+  fetch: func(url: string, headers: list<kv>, mime: option<string>) -> result<file, string>;
+}
+
 /// Functions the guest exports to the host.
 interface guest {
   use types.{tool-request, tool-response, connector-error};
@@ -140,6 +174,7 @@ world connector {
   import wasi:http/outgoing-handler@0.2.12;
   import host;
   import machine;
+  import files;
   export guest;
 }
 

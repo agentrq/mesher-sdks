@@ -398,7 +398,7 @@ dependencies = [
 
 [[package]]
 name = "mesher-hook-sdk"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64",
  "hmac",
@@ -409,7 +409,7 @@ dependencies = [
 
 [[package]]
 name = "mesher-manifest"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "semver",
  "serde",
@@ -420,7 +420,7 @@ dependencies = [
 
 [[package]]
 name = "mesher-sdk"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "mesher-sdk-macros",
  "serde",
@@ -431,7 +431,7 @@ dependencies = [
 
 [[package]]
 name = "mesher-sdk-macros"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "mesher-manifest",
  "serde-saphyr",
