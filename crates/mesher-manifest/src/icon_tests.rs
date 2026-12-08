@@ -353,8 +353,14 @@ fn bad_data_uris_are_refused() {
 fn data_icons_are_decoded_and_checked() {
     let src = format!("data:image/svg+xml;base64,{}", STANDARD.encode(SIMPLE_ICON));
     assert_eq!(
-        check_data_icon(&src, Some("image/svg+xml")).unwrap().bytes,
-        SIMPLE_ICON.as_bytes()
+        check_data_icon(&src, Some("image/svg+xml")).unwrap(),
+        (
+            IconFormat::Svg,
+            DataUri {
+                mime_type: SVG_MIME_TYPE.into(),
+                bytes: SIMPLE_ICON.as_bytes().to_vec()
+            }
+        )
     );
     assert!(check_data_icon(&src, None).is_ok());
     assert_eq!(

@@ -67,7 +67,10 @@ impl IconFormat {
 pub struct InvalidIcon(String);
 
 impl InvalidIcon {
-    fn new(message: impl Into<String>) -> Self {
+    /// Why an icon was refused, for a check this module does not make,
+    /// such as a host's decoding of its pixels.
+    #[must_use]
+    pub fn new(message: impl Into<String>) -> Self {
         Self(message.into())
     }
 }
@@ -179,7 +182,10 @@ pub fn check_icon(mime_type: &str, bytes: &[u8]) -> Result<IconFormat, InvalidIc
 /// # Errors
 ///
 /// Says what is wrong with the icon.
-pub fn check_data_icon(src: &str, declared: Option<&str>) -> Result<DataUri, InvalidIcon> {
+pub fn check_data_icon(
+    src: &str,
+    declared: Option<&str>,
+) -> Result<(IconFormat, DataUri), InvalidIcon> {
     let uri = decode_data_uri(src)?;
     if let Some(declared) = declared.map(mime_essence)
         && declared != uri.mime_type
@@ -189,8 +195,7 @@ pub fn check_data_icon(src: &str, declared: Option<&str>) -> Result<DataUri, Inv
             uri.mime_type
         )));
     }
-    check_icon(&uri.mime_type, &uri.bytes)?;
-    Ok(uri)
+    Ok((check_icon(&uri.mime_type, &uri.bytes)?, uri))
 }
 
 mod png {
