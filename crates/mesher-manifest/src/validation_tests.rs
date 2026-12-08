@@ -568,6 +568,11 @@ fn rules_table() {
             vec![(Rule::IconMissing, "/icons")],
         ),
         (
+            "icon missing, with a null remote",
+            vec![("/icons", json!([])), ("/remote", json!(null))],
+            vec![(Rule::IconMissing, "/icons")],
+        ),
+        (
             "icon only https",
             vec![("/icons/0/src", json!("https://example.com/i.png"))],
             vec![(Rule::IconMissing, "/icons")],

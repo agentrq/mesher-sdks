@@ -269,7 +269,9 @@ impl Checker<'_> {
                 .and_then(Value::as_str)
                 .is_some_and(is_data_uri)
         });
-        if !embedded && !root.contains_key("workflow") && !root.contains_key("remote") {
+        // `"remote": null` is a component connector, as `Manifest` reads it.
+        let set = |key| root.get(key).is_some_and(|value| !value.is_null());
+        if !embedded && !set("workflow") && !set("remote") {
             self.push(
                 "/icons".into(),
                 Rule::IconMissing,
