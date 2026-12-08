@@ -243,8 +243,9 @@ mod png {
         let truncated = || InvalidIcon::new("a PNG chunk is cut short");
         let (head, rest) = bytes.split_first_chunk::<8>().ok_or_else(truncated)?;
         let (len, kind) = head.split_at(4);
+        // Too long for this machine is too long for the bytes it has.
         let len = usize::try_from(u32::from_be_bytes(len.try_into().expect("4 bytes")))
-            .map_err(|_| truncated())?;
+            .unwrap_or(usize::MAX);
         if rest.len() < len.saturating_add(4) {
             return Err(truncated());
         }
