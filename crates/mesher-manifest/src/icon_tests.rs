@@ -67,9 +67,14 @@ fn crc32_is_the_png_one() {
 #[test]
 fn a_clean_png_passes() {
     let drawing = [
-        b"PLTE", b"tRNS", b"gAMA", b"cHRM", b"sRGB", b"pHYs", b"bKGD", b"sBIT",
-    ]
-    .map(|kind| chunk(*kind, b"abc"));
+        chunk(*b"PLTE", b"abc"),
+        chunk(*b"gAMA", &[0; 4]),
+        chunk(*b"cHRM", &[0; 32]),
+        chunk(*b"sRGB", &[0]),
+        chunk(*b"pHYs", &[0; 9]),
+        chunk(*b"bKGD", &[0; 6]),
+        chunk(*b"sBIT", &[8; 4]),
+    ];
     assert_eq!(
         check_icon("image/PNG", &png(96, 48, &drawing)),
         Ok(IconFormat::Png {
@@ -83,11 +88,140 @@ fn a_clean_png_passes() {
     for (depth, color) in [(1, 0), (16, 0), (8, 2), (4, 3), (16, 4), (16, 6)] {
         let bytes = png_of(&[
             ihdr(32, 32, depth, color, 1),
-            chunk(*b"IDAT", b""),
+            chunk(*b"IDAT", b"x"),
             chunk(*b"IEND", b""),
         ]);
         assert!(check_icon(PNG_MIME_TYPE, &bytes).is_ok(), "{depth} {color}");
     }
+    // tRNS and bKGD take the size the colour type gives them.
+    for (color, extra) in [
+        (0, [chunk(*b"tRNS", &[0; 2]), chunk(*b"bKGD", &[0; 2])]),
+        (2, [chunk(*b"tRNS", &[0; 6]), chunk(*b"bKGD", &[0; 6])]),
+        (3, [chunk(*b"PLTE", &[0; 6]), chunk(*b"tRNS", &[0; 2])]),
+        (3, [chunk(*b"PLTE", &[0; 768]), chunk(*b"bKGD", &[0])]),
+        (4, [chunk(*b"bKGD", &[0; 2]), chunk(*b"sBIT", &[8; 2])]),
+    ] {
+        assert!(
+            check_icon(PNG_MIME_TYPE, &png_colored(color, &extra)).is_ok(),
+            "{color}"
+        );
+    }
+}
+
+/// A 32x32 PNG of colour type `color` with `extra` chunks before its pixels.
+fn png_colored(color: u8, extra: &[Vec<u8>]) -> Vec<u8> {
+    let mut chunks = vec![ihdr(32, 32, 8, color, 0)];
+    chunks.extend_from_slice(extra);
+    chunks.extend([chunk(*b"IDAT", b"pixels"), chunk_end()]);
+    png_of(&chunks)
+}
+
+#[test]
+fn a_png_drawing_chunk_carries_no_data() {
+    let malformed = |name: &str| format!("the PNG {name} chunk is malformed");
+    let payload = [0x41; 1000];
+    for kind in [
+        b"gAMA", b"cHRM", b"sRGB", b"pHYs", b"bKGD", b"sBIT", b"tRNS", b"PLTE",
+    ] {
+        let name = String::from_utf8_lossy(kind);
+        let padded = png_colored(3, &[chunk(*b"PLTE", &[0; 6]), chunk(*kind, &payload)]);
+        let expected = if kind == b"PLTE" {
+            "a PNG may hold one PLTE chunk".to_owned()
+        } else {
+            malformed(&name)
+        };
+        assert_eq!(png_error(&padded), expected, "{name}");
+    }
+    for (color, extra, name) in [
+        (
+            3,
+            vec![chunk(*b"PLTE", &[0; 6]), chunk(*b"tRNS", &[0; 3])],
+            "tRNS",
+        ),
+        (
+            3,
+            vec![chunk(*b"tRNS", &[0; 1]), chunk(*b"PLTE", &[0; 6])],
+            "tRNS",
+        ),
+        (6, vec![chunk(*b"tRNS", &[0; 6])], "tRNS"),
+        (4, vec![chunk(*b"tRNS", &[0; 2])], "tRNS"),
+        (0, vec![chunk(*b"tRNS", &[0; 6])], "tRNS"),
+        (2, vec![chunk(*b"tRNS", &[0; 2])], "tRNS"),
+        (0, vec![chunk(*b"PLTE", &[0; 3])], "PLTE"),
+        (4, vec![chunk(*b"PLTE", &[0; 3])], "PLTE"),
+        (3, vec![chunk(*b"PLTE", b"")], "PLTE"),
+        (3, vec![chunk(*b"PLTE", &[0; 771])], "PLTE"),
+        (3, vec![chunk(*b"PLTE", &[0; 4])], "PLTE"),
+        (
+            3,
+            vec![chunk(*b"PLTE", &[0; 3]), chunk(*b"bKGD", &[0; 2])],
+            "bKGD",
+        ),
+        (0, vec![chunk(*b"bKGD", &[0; 1])], "bKGD"),
+        (2, vec![chunk(*b"bKGD", &[0; 2])], "bKGD"),
+        (6, vec![chunk(*b"sBIT", b"")], "sBIT"),
+        (6, vec![chunk(*b"sBIT", &[0; 5])], "sBIT"),
+        (6, vec![chunk(*b"sRGB", b"")], "sRGB"),
+        (6, vec![chunk(*b"gAMA", &[0; 3])], "gAMA"),
+        (6, vec![chunk(*b"pHYs", &[0; 8])], "pHYs"),
+        (6, vec![chunk(*b"cHRM", &[0; 31])], "cHRM"),
+    ] {
+        assert_eq!(
+            png_error(&png_colored(color, &extra)),
+            malformed(name),
+            "{color} {name}"
+        );
+    }
+    let twice = png_colored(6, &[chunk(*b"gAMA", &[0; 4]), chunk(*b"gAMA", &[0; 4])]);
+    assert_eq!(png_error(&twice), "a PNG may hold one gAMA chunk");
+}
+
+#[test]
+fn a_png_keeps_its_pixels_last() {
+    let pixels_then = |kind: &[u8; 4], data: &[u8]| {
+        png_of(&[
+            ihdr(32, 32, 8, 6, 0),
+            chunk(*b"IDAT", b"x"),
+            chunk(*kind, data),
+            chunk(*b"IDAT", b"y"),
+            chunk_end(),
+        ])
+    };
+    for (kind, data) in [(b"gAMA", &[0; 4][..]), (b"PLTE", &[0; 3][..])] {
+        let name = String::from_utf8_lossy(kind);
+        assert_eq!(
+            png_error(&pixels_then(kind, data)),
+            format!(
+                "a PNG's IDAT chunks must come together, last before IEND, not followed by {name}"
+            )
+        );
+    }
+    let split = png_of(&[
+        ihdr(32, 32, 8, 6, 0),
+        chunk(*b"IDAT", b"x"),
+        chunk(*b"IDAT", b""),
+        chunk(*b"IDAT", b"y"),
+        chunk_end(),
+    ]);
+    assert!(check_icon(PNG_MIME_TYPE, &split).is_ok());
+    let empty = png_of(&[ihdr(32, 32, 8, 6, 0), chunk(*b"IDAT", b""), chunk_end()]);
+    assert_eq!(png_error(&empty), "a PNG needs an IDAT chunk with pixels");
+    let full_end = png_of(&[
+        ihdr(32, 32, 8, 6, 0),
+        chunk(*b"IDAT", b"x"),
+        chunk(*b"IEND", b"hi"),
+    ]);
+    assert_eq!(
+        png_error(&full_end),
+        "a PNG may hold nothing in or after IEND"
+    );
+    let two_headers = png_of(&[
+        ihdr(32, 32, 8, 6, 0),
+        ihdr(32, 32, 8, 6, 0),
+        chunk(*b"IDAT", b"x"),
+        chunk_end(),
+    ]);
+    assert_eq!(png_error(&two_headers), "a PNG may hold one IHDR chunk");
 }
 
 #[test]
@@ -101,11 +235,10 @@ fn a_png_with_hidden_data_is_refused() {
     }
     let mut polyglot = png(32, 32, &[]);
     polyglot.extend_from_slice(b"<script>alert(1)</script>");
-    assert_eq!(png_error(&polyglot), "a PNG may hold nothing after IEND");
-    let bad_palette = png(32, 32, &[chunk(*b"PLTE", b"ab")]);
-    assert!(png_error(&bad_palette).contains("a PLTE chunk"));
-    let big_palette = png(32, 32, &[chunk(*b"PLTE", &[0; 771])]);
-    assert!(png_error(&big_palette).contains("a PLTE chunk"));
+    assert_eq!(
+        png_error(&polyglot),
+        "a PNG may hold nothing in or after IEND"
+    );
 }
 
 #[test]
@@ -117,7 +250,10 @@ fn a_broken_png_is_refused() {
         "a PNG must start with its IHDR chunk"
     );
     let no_pixels = png_of(&[ihdr(32, 32, 8, 6, 0), chunk(*b"IEND", b"")]);
-    assert_eq!(png_error(&no_pixels), "a PNG needs an IDAT chunk");
+    assert_eq!(
+        png_error(&no_pixels),
+        "a PNG needs an IDAT chunk with pixels"
+    );
     let no_end = png_of(&[ihdr(32, 32, 8, 6, 0), chunk(*b"IDAT", b"")]);
     assert_eq!(png_error(&no_end), "a PNG chunk is cut short");
     let mut cut = png(32, 32, &[]);
@@ -210,7 +346,7 @@ fn an_svg_that_runs_or_loads_anything_is_refused() {
             "fill may use url() only for an #id inside it",
         ),
         (
-            svg(r#"<g style="background: URL( 'http://x' )"/>"#),
+            svg(r#"<g style="fill: URL( 'http://x' )"/>"#),
             "style may use url() only",
         ),
         (
@@ -226,10 +362,10 @@ fn an_svg_that_runs_or_loads_anything_is_refused() {
             r#"may not contain "\\""#,
         ),
         (
-            svg(r#"<g class="java&#10;script:x"/>"#),
-            r#"class may not contain "javascript:""#,
+            svg(r#"<g fill="java&#10;script:x"/>"#),
+            r#"fill may not contain "javascript:""#,
         ),
-        (svg(r#"<g class="data:text/html,x"/>"#), r#""data:""#),
+        (svg(r#"<g stroke="data:text/html,x"/>"#), r#""data:""#),
         (
             svg(r#"<path xmlns:inkscape="urn:i" inkscape:label="x" d="M0 0"/>"#),
             "the attribute label",
@@ -378,5 +514,195 @@ fn data_icons_are_decoded_and_checked() {
     assert_eq!(
         check_data_icon("x", None).unwrap_err().to_string(),
         "not a data: URI"
+    );
+}
+
+/// `<use>` ten times over `levels` levels: 10^`levels` paths drawn.
+fn use_bomb(levels: u32) -> String {
+    use std::fmt::Write as _;
+    let mut body = String::from(r#"<defs><path id="a0" d="M0 0h1"/>"#);
+    for level in 1..=levels {
+        write!(body, r#"<g id="a{level}">"#).unwrap();
+        for _ in 0..10 {
+            write!(body, r##"<use href="#a{}"/>"##, level - 1).unwrap();
+        }
+        body.push_str("</g>");
+    }
+    write!(body, r##"</defs><use href="#a{levels}"/>"##).unwrap();
+    svg(&body)
+}
+
+#[test]
+fn an_svg_draws_a_bounded_number_of_elements() {
+    use std::fmt::Write as _;
+    let limit = "may draw at most 65536 elements";
+    assert!(check_icon(SVG_MIME_TYPE, use_bomb(3).as_bytes()).is_ok());
+    assert!(svg_error(&use_bomb(5)).contains(limit));
+    assert!(svg_error(&use_bomb(11)).contains(limit));
+    // The same through masks and gradients: url(#id) draws what it names.
+    let mut masks = String::from(r#"<defs><rect id="r0" width="1" height="1"/>"#);
+    for level in 1..=6 {
+        write!(masks, r#"<mask id="m{level}">"#).unwrap();
+        for _ in 0..10 {
+            write!(masks, r##"<use href="#r{}"/>"##, level - 1).unwrap();
+        }
+        write!(
+            masks,
+            r#"</mask><rect id="r{level}" style="mask: url( '#m{level}' )" width="1" height="1"/>"#
+        )
+        .unwrap();
+    }
+    masks.push_str(r##"</defs><use href="#r6"/>"##);
+    assert!(svg_error(&svg(&masks)).contains(limit));
+    // A shared gradient and clip path cost what they draw, once per use.
+    let shared = svg(&format!(
+        r#"<defs><linearGradient id="g"><stop offset="0"/></linearGradient><clipPath id="c"><rect width="1" height="1"/></clipPath></defs>{}"#,
+        r#"<path fill="url(#g)" clip-path="url(&quot;#c&quot;)" d="M0 0"/>"#.repeat(500)
+    ));
+    assert_eq!(
+        check_icon(SVG_MIME_TYPE, shared.as_bytes()),
+        Ok(IconFormat::Svg)
+    );
+    // An id that names nothing draws nothing.
+    assert!(check_icon(SVG_MIME_TYPE, svg(r##"<use href="#none"/>"##).as_bytes()).is_ok());
+}
+
+#[test]
+fn an_svg_reference_never_leads_back_to_itself() {
+    let cycle = "references may not lead back to themselves";
+    for body in [
+        r##"<g id="a"><use href="#a"/></g>"##,
+        r##"<use id="a" xlink:href="#a"/>"##,
+        r##"<defs><g id="a"><use href="#b"/></g><g id="b"><use href="#a"/></g></defs>"##,
+        r##"<linearGradient id="a" href="#a"/>"##,
+        r#"<mask id="m"><rect mask="url(#m)" width="1" height="1"/></mask>"#,
+    ] {
+        assert!(svg_error(&svg(body)).contains(cycle), "{body}");
+    }
+    // The first element with an id is the one a reference names.
+    let twice = svg(r##"<path id="a" d="M0 0"/><g id="a"><use href="#a"/></g>"##);
+    assert!(check_icon(SVG_MIME_TYPE, twice.as_bytes()).is_ok());
+}
+
+#[test]
+fn an_svg_calls_only_css_functions_that_load_nothing() {
+    for (body, function) in [
+        (
+            r#"<g style="mask: image-set('https://evil.example/p.png' 1x)"/>"#,
+            "image-set",
+        ),
+        (
+            r#"<g style="mask: -webkit-image-set('https://evil.example/p.png' 1x)"/>"#,
+            "-webkit-image-set",
+        ),
+        (
+            r#"<g style="mask: image('https://evil.example/p.png')"/>"#,
+            "image",
+        ),
+        (
+            r#"<g style="mask: cross-fade('https://evil.example/p.png' 50%)"/>"#,
+            "cross-fade",
+        ),
+        (r#"<g mask="src('https://evil.example/p.png')"/>"#, "src"),
+        (r#"<g fill="var(--x)"/>"#, "var"),
+        (
+            r#"<g style="opacity: expression (alert(1))"/>"#,
+            "expression",
+        ),
+        (r#"<g fill="(x)"/>"#, ""),
+    ] {
+        let message = svg_error(&svg(body));
+        assert!(
+            message.contains(&format!("may not call {function}()")),
+            "{body}: {message}"
+        );
+    }
+    let colours = svg(concat!(
+        r#"<g fill="RGB(1 2 3)" stroke="hsla(1, 2%, 3%, .5)" style="stroke-width: calc(1 + 1)" "#,
+        r#"transform="translate(1 2) rotate(3) scale(2) skewX(1) skewY(1) matrix(1 0 0 1 0 0)">"#,
+        r#"<path fill="rgba(0,0,0,.1)" stroke="hsl(1 2% 3%)" d="M0 0"/></g>"#,
+    ));
+    assert_eq!(
+        check_icon(SVG_MIME_TYPE, colours.as_bytes()),
+        Ok(IconFormat::Svg)
+    );
+    assert!(svg::FUNCTIONS.is_sorted());
+}
+
+#[test]
+fn an_svg_style_sets_only_presentation_properties() {
+    for (style, property) in [
+        ("position: fixed; inset: 0; z-index: 9999", "position"),
+        ("fill: red; cursor: pointer", "cursor"),
+        ("mask-image: none", "mask-image"),
+        ("fill red", ""),
+    ] {
+        let message = svg_error(&svg(&format!(r#"<g style="{style}"/>"#)));
+        assert!(
+            message.contains(&format!("style may not set {property:?}")),
+            "{style}: {message}"
+        );
+    }
+    let plain = svg(r#"<g style=" fill : #000 ; Stroke-Width: 2; ;opacity:.5"/>"#);
+    assert_eq!(
+        check_icon(SVG_MIME_TYPE, plain.as_bytes()),
+        Ok(IconFormat::Svg)
+    );
+}
+
+#[test]
+fn an_svg_reads_the_same_as_html() {
+    for (body, expected) in [
+        (
+            "<title><![CDATA[x><img src=x onerror=alert(1)>]]></title>",
+            "may not hold CDATA",
+        ),
+        ("<text><![CDATA[a]]></text>", "may not hold CDATA"),
+        (
+            "<!--><img src=x onerror=alert(1)>-->",
+            r#"comments may not hold ">""#,
+        ),
+        ("<!--->x-->", r#"comments may not hold ">""#),
+        (r#"<g class="fixed inset-0"/>"#, "the attribute class"),
+    ] {
+        let message = svg_error(&svg(body));
+        assert!(message.contains(expected), "{body}: {message}");
+    }
+    let comment = svg("<!-- Generator: an editor, version 1 - export -->");
+    assert_eq!(
+        check_icon(SVG_MIME_TYPE, comment.as_bytes()),
+        Ok(IconFormat::Svg)
+    );
+}
+
+#[test]
+fn an_svg_aria_label_is_only_words() {
+    let label = svg(r#"<g aria-label="Upload data: files (javascript: too)"/>"#);
+    assert_eq!(
+        check_icon(SVG_MIME_TYPE, label.as_bytes()),
+        Ok(IconFormat::Svg)
+    );
+}
+
+#[test]
+fn a_data_uri_reads_as_a_browser_reads_it() {
+    assert_eq!(
+        decode_data_uri("data:image/svg+xml,<svg fill='#000'/>")
+            .unwrap_err()
+            .to_string(),
+        "a data: URI's data may not hold a raw # (write it %23)"
+    );
+    let encoded = decode_data_uri("data:image/svg+xml,<svg fill='%23000'/>").unwrap();
+    assert_eq!(encoded.bytes, b"<svg fill='#000'/>");
+    // base64 only as the last parameter.
+    let not_last = decode_data_uri("data:image/svg+xml;base64;charset=x,PHN2Zy8+").unwrap();
+    assert_eq!(not_last.bytes, b"PHN2Zy8+");
+    assert_eq!(not_last.mime_type, "image/svg+xml");
+    let last = decode_data_uri("data:image/svg+xml;charset=x; Base64 ,PHN2Zy8+").unwrap();
+    assert_eq!(last.bytes, b"<svg/>");
+    assert_eq!(last.mime_type, "image/svg+xml");
+    assert_eq!(
+        decode_data_uri("data:base64,PHN2Zy8+").unwrap().bytes,
+        b"PHN2Zy8+"
     );
 }
