@@ -6,7 +6,7 @@ server and as a command-line app.
 
 ```toml
 [dependencies]
-mesher-sdk = "0.2"
+mesher-sdk = "0.3"
 ```
 
 A connector implements `Connector`, exports it with `export_connector!` and

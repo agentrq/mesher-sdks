@@ -29,6 +29,36 @@ The table is `mesher_manifest::taxonomy::GROUPS`; nothing else is accepted:
 | `utilities` (Utilities) | `utilities` |
 | `social-media` (Social media) | `social-media` |
 
+Every connector carries its icon: at least one `data:` icon in `icons`,
+checked here, so the build fails on a bad one. A host loads a component
+without going to the network, so it does not fetch a component's `https:`
+icons. A workflow, and a remote server's manifest, which the host builds,
+need none; the host fetches and checks a remote server's `https:` icons.
+Either way the icon must be:
+
+- **PNG** (`image/png`): 16 to 1024 pixels a side. Every chunk CRC must
+  match, the `IDAT` chunks come together last, and nothing may follow
+  `IEND`. Only the chunks that draw the picture are allowed (`IHDR`,
+  `PLTE`, `IDAT`, `IEND`, `tRNS`, `gAMA`, `cHRM`, `sRGB`, `pHYs`, `bKGD`,
+  `sBIT`), each once and at the size its fields take. Text, EXIF, ICC profiles and
+  animation are refused: `oxipng --strip all icon.png` removes them.
+- **SVG** (`image/svg+xml`): plain UTF-8 XML (no DTD, entities, CDATA, or `>` in a comment) with an
+  `<svg xmlns="http://www.w3.org/2000/svg">` root. It may hold only shapes,
+  paths, gradients, clip paths, masks, groups, `<use>`, `<symbol>`, text,
+  `<title>` and `<desc>`, with presentation attributes. Every `href` and
+  `url()` must point to an `#id` inside the icon, and no reference may
+  lead back to itself or draw more than 65536 elements in all. `style`
+  sets only those presentation properties, and values call only `url`,
+  `rgb(a)`, `hsl(a)`, `calc` and the transform functions. Scripts, `on*`
+  handlers, `<style>`, `class`, `<foreignObject>`, `<image>`, links and anything
+  in another namespace are refused (Inkscape's or Illustrator's extra
+  elements and attributes included: export as plain SVG).
+- At most 64 KiB, decoded. In a `data:` URI that is not base64, write
+  `#` as `%23`.
+
+`mesher_manifest::icon::check_icon(mime_type, bytes)` runs the same
+checks on any icon.
+
 Connector authors do not need this crate directly: `mesher-sdk`'s
 `manifest!` runs it at build time.
 

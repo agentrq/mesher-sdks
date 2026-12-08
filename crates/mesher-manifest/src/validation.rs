@@ -9,6 +9,7 @@ use std::collections::HashSet;
 
 use serde_json::{Map, Value};
 
+use crate::icon::check_data_icon;
 use crate::taxonomy::{Classification, InvalidClassification};
 use crate::violation::pointer;
 use crate::workflow::WorkflowSpec;
@@ -141,6 +142,7 @@ pub fn validate(raw: &Value, schemas: &dyn SchemaValidator) -> Vec<ManifestViola
     check.semver(root);
     check.classification(root);
     check.implementation(root);
+    check.icon_required(root);
     check.icons("", root);
     check.tools(root);
     for (key, def) in [
@@ -257,16 +259,46 @@ impl Checker<'_> {
         }
     }
 
+    /// A connector carries its icon: at least one `data:` icon in `icons`,
+    /// since a host loads a component without going to the network and
+    /// does not fetch its `https:` icons. A workflow and a remote server's
+    /// manifest are the host's to build: it fills theirs when it can.
+    fn icon_required(&mut self, root: &Map<String, Value>) {
+        let embedded = entries("", root, "icons").into_iter().any(|(_, icon)| {
+            icon.get("src")
+                .and_then(Value::as_str)
+                .is_some_and(is_data_uri)
+        });
+        // `"remote": null` is a component connector, as `Manifest` reads it.
+        let set = |key| root.get(key).is_some_and(|value| !value.is_null());
+        if !embedded && !set("workflow") && !set("remote") {
+            self.push(
+                "/icons".into(),
+                Rule::IconMissing,
+                "a connector needs a data: icon (PNG or SVG); a host does not fetch a \
+                 component's https: icons",
+            );
+        }
+    }
+
+    /// Checks every icon's `src`, and what a `data:` one holds. An `https:`
+    /// icon is the host's to check when it fetches it.
     fn icons(&mut self, base: &str, owner: &Map<String, Value>) {
         for (path, icon) in entries(base, owner, "icons") {
-            if let Some(Value::String(src)) = icon.get("src")
-                && !is_allowed_icon_src(src)
-            {
+            let Some(Value::String(src)) = icon.get("src") else {
+                continue;
+            };
+            if !is_allowed_icon_src(src) {
                 self.push(
                     pointer(&path, "src"),
                     Rule::IconSrc,
                     "icon src must be an https: URL or a data: URI",
                 );
+            } else if is_data_uri(src) {
+                let declared = icon.get("mimeType").and_then(Value::as_str);
+                if let Err(err) = check_data_icon(src, declared) {
+                    self.push(pointer(&path, "src"), Rule::IconContent, err.to_string());
+                }
             }
         }
     }
@@ -610,6 +642,11 @@ pub fn is_camel_case(name: &str) -> bool {
     chars.next().is_some_and(|c| c.is_ascii_lowercase())
         && chars.all(|c| c.is_ascii_alphanumeric())
         && name.len() <= TOOL_NAME_MAX_LEN
+}
+
+fn is_data_uri(src: &str) -> bool {
+    src.get(..5)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("data:"))
 }
 
 fn is_allowed_icon_src(src: &str) -> bool {

@@ -7,7 +7,7 @@ signature against a secret, and turns it into events.
 
 ```toml
 [dependencies]
-mesher-hook-sdk = "0.2"
+mesher-hook-sdk = "0.3"
 ```
 
 ```rust,no_run
