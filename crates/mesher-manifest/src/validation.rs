@@ -160,6 +160,7 @@ pub fn validate(raw: &Value, schemas: &dyn SchemaValidator) -> Vec<ManifestViola
     check.unique_names("prompts", root, "");
     check.unique_names("inputs", root, "");
     check.scopes(root);
+    check.keys(root);
     check.http_allow(root);
     check.commands(root);
     check.remote(root);
@@ -451,6 +452,77 @@ impl Checker<'_> {
         }
     }
 
+    /// `auth.keyUrl` is an `https:` URL of at most [`KEY_URL_MAX_LEN`]
+    /// printable ASCII characters, for a scheme that takes a key. A `header` scheme names a header the host does not own, with
+    /// a prefix that cannot break the header, and its second key goes in a
+    /// header of its own (names compared ignoring case).
+    fn keys(&mut self, root: &Map<String, Value>) {
+        let Some(auth) = root.get("auth").and_then(Value::as_object) else {
+            return;
+        };
+        if let Some(Value::String(url)) = auth.get("keyUrl") {
+            // The URL parser drops tabs and newlines and trims spaces, so
+            // the string kept (and shown) could differ from the one checked.
+            let https = url.len() <= KEY_URL_MAX_LEN
+                && url.bytes().all(|c| c.is_ascii_graphic())
+                && url::Url::parse(url).is_ok_and(|parsed| parsed.scheme() == "https");
+            if !https {
+                let message = format!(
+                    "{url:?} is not an https: URL of at most {KEY_URL_MAX_LEN} printable ASCII characters"
+                );
+                self.push("/auth/keyUrl".to_owned(), Rule::KeyUrl, message);
+            }
+            let takes_key = entries("/auth", auth, "schemes")
+                .into_iter()
+                .any(|(_, scheme)| {
+                    matches!(
+                        scheme.get("type").and_then(Value::as_str),
+                        Some("header" | "bearer" | "query")
+                    )
+                });
+            if !takes_key {
+                let message = "no header, bearer or query scheme takes a key";
+                self.push("/auth/keyUrl".to_owned(), Rule::KeyUrl, message);
+            }
+        }
+        for (path, scheme) in entries("/auth", auth, "schemes") {
+            if scheme.get("type").and_then(Value::as_str) != Some("header") {
+                continue;
+            }
+            self.header_key(&path, scheme);
+            let Some(second) = scheme.get("second") else {
+                continue;
+            };
+            let second_path = pointer(&path, "second");
+            self.header_key(&second_path, second);
+            if let (Some(first), Some(second)) = (key_name(scheme), key_name(second))
+                && first.eq_ignore_ascii_case(second)
+            {
+                self.push(
+                    pointer(&second_path, "name"),
+                    Rule::DuplicateName,
+                    format!("the second key needs a header of its own, not {second:?}"),
+                );
+            }
+        }
+    }
+
+    /// The `name` and `prefix` of one key of a `header` scheme, at `path`.
+    fn header_key(&mut self, path: &str, key: &Value) {
+        if let Some(Value::String(name)) = key.get("name")
+            && let Err(why) = check_auth_header(name)
+        {
+            let message = format!("{name:?} {why}");
+            self.push(pointer(path, "name"), Rule::AuthHeader, message);
+        }
+        if let Some(Value::String(prefix)) = key.get("prefix")
+            && let Err(why) = check_auth_prefix(prefix)
+        {
+            let message = format!("{prefix:?} {why}");
+            self.push(pointer(path, "prefix"), Rule::AuthHeader, message);
+        }
+    }
+
     fn http_allow(&mut self, root: &Map<String, Value>) {
         let Some(Value::Array(allow)) = root
             .get("permissions")
@@ -632,6 +704,71 @@ fn entries<'a>(base: &str, owner: &'a Map<String, Value>, key: &str) -> Vec<(Str
             .collect(),
         _ => Vec::new(),
     }
+}
+
+/// The longest `auth.keyUrl`, in bytes.
+pub const KEY_URL_MAX_LEN: usize = 2048;
+
+/// The longest header name of a `header` scheme, in bytes.
+pub const AUTH_HEADER_MAX_LEN: usize = 128;
+
+/// The longest prefix of a `header` scheme's key, in bytes.
+pub const AUTH_PREFIX_MAX_LEN: usize = 32;
+
+/// Headers the host sets or that carry the host's own state: a key may not
+/// go in one (compared ignoring case).
+const HOST_HEADERS: [&str; 13] = [
+    "host",
+    "content-length",
+    "content-type",
+    "transfer-encoding",
+    "connection",
+    "upgrade",
+    "te",
+    "trailer",
+    "cookie",
+    "accept",
+    "mcp-session-id",
+    "mcp-protocol-version",
+    "last-event-id",
+];
+
+/// The `name` of one key of a `header` scheme.
+fn key_name(key: &Value) -> Option<&str> {
+    key.get("name").and_then(Value::as_str)
+}
+
+/// Checks a `header` scheme's header name: an RFC 9110 token of 1 to
+/// [`AUTH_HEADER_MAX_LEN`] bytes that is not one of the host's headers.
+fn check_auth_header(name: &str) -> Result<(), &'static str> {
+    let token = |c: u8| c.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&c);
+    if name.is_empty() || name.len() > AUTH_HEADER_MAX_LEN || !name.bytes().all(token) {
+        return Err("is not a header name (an RFC 9110 token of 1 to 128 characters)");
+    }
+    if HOST_HEADERS
+        .iter()
+        .any(|host| host.eq_ignore_ascii_case(name))
+    {
+        return Err("is a header the host sets");
+    }
+    Ok(())
+}
+
+/// Checks a `header` scheme's prefix: at most [`AUTH_PREFIX_MAX_LEN`]
+/// printable ASCII characters (none is no prefix), not starting with a
+/// space and not ending with a letter or digit (`"Bearer"` written without
+/// its space).
+fn check_auth_prefix(prefix: &str) -> Result<(), &'static str> {
+    if prefix.len() > AUTH_PREFIX_MAX_LEN || !prefix.bytes().all(|c| matches!(c, b' '..=b'~')) {
+        return Err("is not at most 32 printable ASCII characters");
+    }
+    if prefix.starts_with(' ') {
+        return Err("starts with a space");
+    }
+    if prefix.ends_with(|c: char| c.is_ascii_alphanumeric()) {
+        return Err("ends with a letter or digit: is a space or `=` missing?");
+    }
+    Ok(())
 }
 
 /// Whether `name` is a tool name: `^[a-z][a-zA-Z0-9]*$`, at most

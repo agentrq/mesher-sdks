@@ -59,6 +59,31 @@ Either way the icon must be:
 `mesher_manifest::icon::check_icon(mime_type, bytes)` runs the same
 checks on any icon.
 
+A connector that signs in with a key says where the user makes one, and a
+service that wants two keys (Datadog's API key and application key) names
+the second key's header; the two are one credential, given and replaced
+together:
+
+```json
+"auth": {
+  "required": true,
+  "keyUrl": "https://docs.datadoghq.com/account_management/api-app-keys/",
+  "schemes": [{ "type": "header", "name": "DD-API-KEY",
+                "second": { "name": "DD-APPLICATION-KEY" } }]
+}
+```
+
+`keyUrl` must be an `https:` URL of at most 2048 printable ASCII
+characters, and a `header`, `bearer` or `query` scheme must take the key.
+Each header name of a `header` scheme is an RFC 9110 token of at most 128
+characters, and not one the host sets (`Host`, `Content-Length`,
+`Content-Type`, `Transfer-Encoding`, `Connection`, `Upgrade`, `TE`,
+`Trailer`, `Cookie`, `Accept`, `Mcp-Session-Id`, `Mcp-Protocol-Version`,
+`Last-Event-ID`). A prefix is at most 32 printable ASCII characters,
+does not start with a space and does not end with a letter or digit
+(`"Bearer "`, not `"Bearer"`). The second header must differ from the
+first, ignoring case.
+
 Connector authors do not need this crate directly: `mesher-sdk`'s
 `manifest!` runs it at build time.
 

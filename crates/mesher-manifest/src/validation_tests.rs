@@ -383,6 +383,258 @@ fn rules_table() {
             vec![(Rule::DuplicateName, "/inputs/1/name")],
         ),
         (
+            "a key URL and a second key",
+            vec![
+                ("/auth/keyUrl", json!("https://example.com/keys#create")),
+                (
+                    "/auth/schemes",
+                    json!([{ "type": "header", "name": "DD-API-KEY",
+                             "second": { "name": "DD-APPLICATION-KEY" } }]),
+                ),
+            ],
+            vec![],
+        ),
+        (
+            "a key URL over http",
+            vec![("/auth/keyUrl", json!("http://example.com/keys"))],
+            vec![(Rule::KeyUrl, "/auth/keyUrl")],
+        ),
+        (
+            "a key URL that is not a URL",
+            vec![("/auth/keyUrl", json!("keys page"))],
+            vec![(Rule::KeyUrl, "/auth/keyUrl")],
+        ),
+        (
+            "a second key in the first key's header",
+            vec![(
+                "/auth/schemes",
+                json!([{ "type": "bearer" }, { "type": "header", "name": "X-Key",
+                         "second": { "name": "x-key", "prefix": "B " } }]),
+            )],
+            vec![(Rule::DuplicateName, "/auth/schemes/1/second/name")],
+        ),
+        (
+            "a key URL of 2048 bytes",
+            vec![(
+                "/auth/keyUrl",
+                json!(format!("https://example.com/{}", "k".repeat(2048 - 20))),
+            )],
+            vec![],
+        ),
+        (
+            "a key URL over 2048 bytes",
+            vec![(
+                "/auth/keyUrl",
+                json!(format!("https://example.com/{}", "k".repeat(2048 - 19))),
+            )],
+            vec![(Rule::KeyUrl, "/auth/keyUrl")],
+        ),
+        (
+            "a key URL with a newline the parser would drop",
+            vec![("/auth/keyUrl", json!("https://example.com/ke\nys"))],
+            vec![(Rule::KeyUrl, "/auth/keyUrl")],
+        ),
+        (
+            "a key URL with a space the parser would trim",
+            vec![("/auth/keyUrl", json!(" https://example.com/keys"))],
+            vec![(Rule::KeyUrl, "/auth/keyUrl")],
+        ),
+        (
+            "a key URL with no scheme taking a key",
+            vec![
+                ("/auth/keyUrl", json!("https://example.com/keys")),
+                (
+                    "/auth/schemes",
+                    json!([{ "type": "oauth2", "grants": ["client_credentials"],
+                             "tokenUrl": "https://example.com/token" }]),
+                ),
+            ],
+            vec![(Rule::KeyUrl, "/auth/keyUrl")],
+        ),
+        (
+            "a key URL for a bearer or query scheme",
+            vec![
+                ("/auth/keyUrl", json!("https://example.com/keys")),
+                (
+                    "/auth/schemes",
+                    json!([{ "type": "bearer" }, { "type": "query", "param": "k" }]),
+                ),
+            ],
+            vec![],
+        ),
+        (
+            "header keys the host can send",
+            vec![(
+                "/auth/schemes",
+                json!([
+                    { "type": "header", "name": "Authorization", "prefix": "Token token=" },
+                    { "type": "header", "name": "X-Key", "prefix": "Key ",
+                      "second": { "name": "authorization", "prefix": "Bearer " } },
+                    { "type": "header", "name": "a".repeat(128), "prefix": "~".repeat(32) },
+                    { "type": "header", "name": "!#$%&'*+-.^_`|~09az", "prefix": "" },
+                    { "type": "bearer", "name": "Host" },
+                ]),
+            )],
+            vec![],
+        ),
+        (
+            "a header name with a space",
+            vec![(
+                "/auth/schemes",
+                json!([{ "type": "header", "name": "X Key" }]),
+            )],
+            vec![(Rule::AuthHeader, "/auth/schemes/0/name")],
+        ),
+        (
+            "a header name with CR LF",
+            vec![(
+                "/auth/schemes",
+                json!([{ "type": "header", "name": "X-Key\r\nX-Evil" }]),
+            )],
+            vec![(Rule::AuthHeader, "/auth/schemes/0/name")],
+        ),
+        (
+            "a header name with a colon",
+            vec![(
+                "/auth/schemes",
+                json!([{ "type": "header", "name": "X-Key:" }]),
+            )],
+            vec![(Rule::AuthHeader, "/auth/schemes/0/name")],
+        ),
+        (
+            "an empty header name",
+            vec![("/auth/schemes", json!([{ "type": "header", "name": "" }]))],
+            vec![(Rule::AuthHeader, "/auth/schemes/0/name")],
+        ),
+        (
+            "a header name over 128 bytes",
+            vec![(
+                "/auth/schemes",
+                json!([{ "type": "header", "name": "a".repeat(129) }]),
+            )],
+            vec![(Rule::AuthHeader, "/auth/schemes/0/name")],
+        ),
+        (
+            "a non-ASCII header name",
+            vec![(
+                "/auth/schemes",
+                json!([{ "type": "header", "name": "X-Kéy" }]),
+            )],
+            vec![(Rule::AuthHeader, "/auth/schemes/0/name")],
+        ),
+        (
+            "a key in the Cookie header",
+            vec![(
+                "/auth/schemes",
+                json!([{ "type": "header", "name": "Cookie" }]),
+            )],
+            vec![(Rule::AuthHeader, "/auth/schemes/0/name")],
+        ),
+        (
+            "a key in the host's MCP header",
+            vec![(
+                "/auth/schemes",
+                json!([{ "type": "header", "name": "mcp-session-id" }]),
+            )],
+            vec![(Rule::AuthHeader, "/auth/schemes/0/name")],
+        ),
+        (
+            "a second key in the Host header",
+            vec![(
+                "/auth/schemes",
+                json!([{ "type": "header", "name": "X-Key", "second": { "name": "HOST" } }]),
+            )],
+            vec![(Rule::AuthHeader, "/auth/schemes/0/second/name")],
+        ),
+        (
+            "a second key's header with LF",
+            vec![(
+                "/auth/schemes",
+                json!([{ "type": "header", "name": "X-Key", "second": { "name": "X-App\nKey" } }]),
+            )],
+            vec![(Rule::AuthHeader, "/auth/schemes/0/second/name")],
+        ),
+        (
+            "a prefix with CR LF",
+            vec![(
+                "/auth/schemes",
+                json!([{ "type": "header", "name": "X-Key", "prefix": "a\r\nX-Evil: " }]),
+            )],
+            vec![(Rule::AuthHeader, "/auth/schemes/0/prefix")],
+        ),
+        (
+            "a prefix with a tab",
+            vec![(
+                "/auth/schemes",
+                json!([{ "type": "header", "name": "X-Key", "prefix": "Key\t" }]),
+            )],
+            vec![(Rule::AuthHeader, "/auth/schemes/0/prefix")],
+        ),
+        (
+            "a prefix with DEL",
+            vec![(
+                "/auth/schemes",
+                json!([{ "type": "header", "name": "X-Key", "prefix": "Key\u{7f}" }]),
+            )],
+            vec![(Rule::AuthHeader, "/auth/schemes/0/prefix")],
+        ),
+        (
+            "a non-ASCII prefix",
+            vec![(
+                "/auth/schemes",
+                json!([{ "type": "header", "name": "X-Key", "prefix": "Clé " }]),
+            )],
+            vec![(Rule::AuthHeader, "/auth/schemes/0/prefix")],
+        ),
+        (
+            "a prefix over 32 bytes",
+            vec![(
+                "/auth/schemes",
+                json!([{ "type": "header", "name": "X-Key", "prefix": "~".repeat(33) }]),
+            )],
+            vec![(Rule::AuthHeader, "/auth/schemes/0/prefix")],
+        ),
+        (
+            "a prefix starting with a space",
+            vec![(
+                "/auth/schemes",
+                json!([{ "type": "header", "name": "X-Key", "prefix": " Key " }]),
+            )],
+            vec![(Rule::AuthHeader, "/auth/schemes/0/prefix")],
+        ),
+        (
+            "a prefix ending with a letter",
+            vec![(
+                "/auth/schemes",
+                json!([{ "type": "header", "name": "Authorization", "prefix": "Bearer" }]),
+            )],
+            vec![(Rule::AuthHeader, "/auth/schemes/0/prefix")],
+        ),
+        (
+            "a prefix ending with a digit",
+            vec![(
+                "/auth/schemes",
+                json!([{ "type": "header", "name": "X-Key", "prefix": "v2" }]),
+            )],
+            vec![(Rule::AuthHeader, "/auth/schemes/0/prefix")],
+        ),
+        (
+            "a second key's prefix ending with a letter",
+            vec![(
+                "/auth/schemes",
+                json!([{ "type": "header", "name": "X-Key", "second": { "name": "X-App", "prefix": "App" } }]),
+            )],
+            vec![(Rule::AuthHeader, "/auth/schemes/0/second/prefix")],
+        ),
+        (
+            "a second key's prefix with CR",
+            vec![(
+                "/auth/schemes",
+                json!([{ "type": "header", "name": "X-Key", "second": { "name": "X-App", "prefix": "\r " } }]),
+            )],
+            vec![(Rule::AuthHeader, "/auth/schemes/0/second/prefix")],
+        ),
+        (
             "duplicate scope, bare or described",
             vec![(
                 "/auth/schemes",
@@ -984,7 +1236,9 @@ fn wrongly_shaped_entries_are_skipped_by_rules() {
         "icons": [7, { "src": 7 }, { "src": "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>" }],
         "tools": [7, { "name": 7, "inputSchema": { "type": "object" }, "_meta": 1 }],
         "prompts": "nope", "inputs": [{ "name": 1 }], "resources": [3],
-        "auth": { "schemes": [7, { "type": "oauth2", "scopes": [7, { "name": 1 }, {}] }] }
+        "auth": { "keyUrl": 7, "schemes": [7, { "type": "oauth2", "scopes": [7, { "name": 1 }, {}] },
+            { "type": "header", "name": 1, "second": { "name": "a" } },
+            { "type": "header", "name": "a", "second": 7 }] }
     });
     assert_eq!(violations_of(&manifest, &FakeSchemas::default()), []);
     let manifest = json!({ "name": "x", "version": "1.0.0", "auth": 1, "icons": 1 });

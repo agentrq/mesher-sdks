@@ -46,6 +46,13 @@ pub enum Rule {
     InvalidHttpAllow,
     /// `remote.url` is not an http(s) URL on an allowlisted origin.
     RemoteUrl,
+    /// `auth.keyUrl` is not an `https:` URL of printable ASCII, or no
+    /// scheme takes a key.
+    KeyUrl,
+    /// A `header` scheme's header name is not a token or is one the host
+    /// sets, or its prefix is not printable ASCII, starts with a space or
+    /// ends with a letter or digit.
+    AuthHeader,
     /// A remote connector asks for `permissions.fs`, which only a component
     /// can use.
     RemoteFs,
@@ -86,6 +93,8 @@ impl fmt::Display for Rule {
             Self::InsecureHttpAllow => "insecure-http-allow",
             Self::InvalidHttpAllow => "invalid-http-allow",
             Self::RemoteUrl => "remote-url",
+            Self::KeyUrl => "key-url",
+            Self::AuthHeader => "auth-header",
             Self::RemoteFs => "remote-fs",
             Self::RemoteCommands => "remote-commands",
             Self::CommandsNeedFs => "commands-need-fs",
@@ -192,6 +201,8 @@ mod tests {
             (Rule::InsecureHttpAllow, "insecure-http-allow"),
             (Rule::InvalidHttpAllow, "invalid-http-allow"),
             (Rule::RemoteUrl, "remote-url"),
+            (Rule::KeyUrl, "key-url"),
+            (Rule::AuthHeader, "auth-header"),
             (Rule::RemoteFs, "remote-fs"),
             (Rule::RemoteCommands, "remote-commands"),
             (Rule::CommandsNeedFs, "commands-need-fs"),
