@@ -438,6 +438,11 @@ pub struct AuthRequirements {
     /// Calls fail until a credential is configured.
     #[serde(default, skip_serializing_if = "is_false")]
     pub required: bool,
+    /// Where the user creates the key or token that a `header`, `bearer`
+    /// or `query` scheme takes: an `https:` URL, such as the vendor's page
+    /// on API keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_url: Option<String>,
     /// Accepted schemes, preferred first.
     pub schemes: Vec<AuthScheme>,
 }
@@ -522,6 +527,12 @@ pub enum AuthScheme {
         /// Text before the token, e.g. `Token `.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         prefix: String,
+        /// A second key the service wants with the first, in a header of
+        /// its own, such as Datadog's application key next to its API key.
+        /// The two are one credential: given, replaced and removed
+        /// together.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        second: Option<HeaderKey>,
     },
     /// `Authorization: Bearer <token>`.
     Bearer,
@@ -530,6 +541,17 @@ pub enum AuthScheme {
         /// The parameter name.
         param: String,
     },
+}
+
+/// The header of the second key of a [`AuthScheme::Header`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HeaderKey {
+    /// The header name; not the first key's.
+    pub name: String,
+    /// Text before the key.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub prefix: String,
 }
 
 /// An OAuth 2.0 grant type.
@@ -1038,6 +1060,7 @@ mod tests {
     fn auth_schemes_round_trip() {
         let raw = json!({
             "required": true,
+            "keyUrl": "https://example.com/api-keys",
             "schemes": [
                 {
                     "type": "oauth2",
@@ -1053,6 +1076,10 @@ mod tests {
                     "registrationUrl": "https://auth.example/register"
                 },
                 { "type": "header", "name": "X-Api-Key", "prefix": "Token " },
+                {
+                    "type": "header", "name": "DD-API-KEY",
+                    "second": { "name": "DD-APPLICATION-KEY", "prefix": "Key " }
+                },
                 { "type": "bearer" },
                 { "type": "query", "param": "token" }
             ]
@@ -1064,6 +1091,17 @@ mod tests {
                 if grants == &[OAuthGrant::AuthorizationCode, OAuthGrant::ClientCredentials]
         ));
         assert_eq!(serde_json::to_value(&auth).unwrap(), raw);
+        assert_eq!(
+            auth.schemes[2],
+            AuthScheme::Header {
+                name: "DD-API-KEY".into(),
+                prefix: String::new(),
+                second: Some(HeaderKey {
+                    name: "DD-APPLICATION-KEY".into(),
+                    prefix: "Key ".into(),
+                }),
+            }
+        );
         let header = json!({ "in": "header", "name": "Authorization" });
         let injection: Injection = serde_json::from_value(header).unwrap();
         assert_eq!(injection.location, InjectionLocation::Header);
@@ -1086,6 +1124,7 @@ mod tests {
         };
         let auth = AuthRequirements {
             required: true,
+            key_url: None,
             schemes: vec![oauth(&["mcp"]), AuthScheme::Bearer],
         };
         assert!(auth.asks(&["mcp"]));

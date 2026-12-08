@@ -383,6 +383,37 @@ fn rules_table() {
             vec![(Rule::DuplicateName, "/inputs/1/name")],
         ),
         (
+            "a key URL and a second key",
+            vec![
+                ("/auth/keyUrl", json!("https://example.com/keys#create")),
+                (
+                    "/auth/schemes",
+                    json!([{ "type": "header", "name": "DD-API-KEY",
+                             "second": { "name": "DD-APPLICATION-KEY" } }]),
+                ),
+            ],
+            vec![],
+        ),
+        (
+            "a key URL over http",
+            vec![("/auth/keyUrl", json!("http://example.com/keys"))],
+            vec![(Rule::KeyUrl, "/auth/keyUrl")],
+        ),
+        (
+            "a key URL that is not a URL",
+            vec![("/auth/keyUrl", json!("keys page"))],
+            vec![(Rule::KeyUrl, "/auth/keyUrl")],
+        ),
+        (
+            "a second key in the first key's header",
+            vec![(
+                "/auth/schemes",
+                json!([{ "type": "bearer" }, { "type": "header", "name": "X-Key",
+                         "second": { "name": "x-key", "prefix": "B " } }]),
+            )],
+            vec![(Rule::DuplicateName, "/auth/schemes/1/second/name")],
+        ),
+        (
             "duplicate scope, bare or described",
             vec![(
                 "/auth/schemes",
@@ -984,7 +1015,9 @@ fn wrongly_shaped_entries_are_skipped_by_rules() {
         "icons": [7, { "src": 7 }, { "src": "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>" }],
         "tools": [7, { "name": 7, "inputSchema": { "type": "object" }, "_meta": 1 }],
         "prompts": "nope", "inputs": [{ "name": 1 }], "resources": [3],
-        "auth": { "schemes": [7, { "type": "oauth2", "scopes": [7, { "name": 1 }, {}] }] }
+        "auth": { "keyUrl": 7, "schemes": [7, { "type": "oauth2", "scopes": [7, { "name": 1 }, {}] },
+            { "type": "header", "name": 1, "second": { "name": "a" } },
+            { "type": "header", "name": "a", "second": 7 }] }
     });
     assert_eq!(violations_of(&manifest, &FakeSchemas::default()), []);
     let manifest = json!({ "name": "x", "version": "1.0.0", "auth": 1, "icons": 1 });

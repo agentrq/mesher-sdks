@@ -160,6 +160,7 @@ pub fn validate(raw: &Value, schemas: &dyn SchemaValidator) -> Vec<ManifestViola
     check.unique_names("prompts", root, "");
     check.unique_names("inputs", root, "");
     check.scopes(root);
+    check.keys(root);
     check.http_allow(root);
     check.commands(root);
     check.remote(root);
@@ -447,6 +448,39 @@ impl Checker<'_> {
                         format!("{name:?} is asked for twice in scopes"),
                     );
                 }
+            }
+        }
+    }
+
+    /// `auth.keyUrl` is an `https:` URL, and the second key of a `header`
+    /// scheme goes in a header of its own (names compared ignoring case).
+    fn keys(&mut self, root: &Map<String, Value>) {
+        let Some(auth) = root.get("auth").and_then(Value::as_object) else {
+            return;
+        };
+        if let Some(Value::String(url)) = auth.get("keyUrl") {
+            let https = url::Url::parse(url)
+                .is_ok_and(|parsed| parsed.scheme() == "https" && parsed.host().is_some());
+            if !https {
+                let message = format!("{url:?} is not an https: URL");
+                self.push("/auth/keyUrl".to_owned(), Rule::KeyUrl, message);
+            }
+        }
+        for (path, scheme) in entries("/auth", auth, "schemes") {
+            let name = |value: Option<&Value>| match value {
+                Some(Value::String(name)) => Some(name.to_ascii_lowercase()),
+                _ => None,
+            };
+            let first = name(scheme.get("name"));
+            let second = name(scheme.get("second").and_then(|second| second.get("name")));
+            if let (Some(first), Some(second)) = (first, second)
+                && first == second
+            {
+                self.push(
+                    pointer(&pointer(&path, "second"), "name"),
+                    Rule::DuplicateName,
+                    format!("the second key needs a header of its own, not {second:?}"),
+                );
             }
         }
     }
