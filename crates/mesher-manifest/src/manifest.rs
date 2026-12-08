@@ -1057,6 +1057,28 @@ mod tests {
     }
 
     #[test]
+    fn auth_refuses_unknown_keys() {
+        let refused = |raw: Value, unknown: &str| {
+            let error = serde_json::from_value::<AuthRequirements>(raw).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains(&format!("unknown field `{unknown}`")),
+                "{error}"
+            );
+        };
+        refused(
+            json!({ "keyURL": "https://a.example", "schemes": [] }),
+            "keyURL",
+        );
+        refused(
+            json!({ "schemes": [{ "type": "header", "name": "A",
+                                  "second": { "name": "B", "label": "B" } }] }),
+            "label",
+        );
+    }
+
+    #[test]
     fn auth_schemes_round_trip() {
         let raw = json!({
             "required": true,

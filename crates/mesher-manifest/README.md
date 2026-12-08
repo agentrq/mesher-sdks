@@ -73,8 +73,16 @@ together:
 }
 ```
 
-`keyUrl` must be an `https:` URL, and the second header must differ from
-the first, ignoring case.
+`keyUrl` must be an `https:` URL of at most 2048 printable ASCII
+characters, and a `header`, `bearer` or `query` scheme must take the key.
+Each header name of a `header` scheme is an RFC 9110 token of at most 128
+characters, and not one the host sets (`Host`, `Content-Length`,
+`Content-Type`, `Transfer-Encoding`, `Connection`, `Upgrade`, `TE`,
+`Trailer`, `Cookie`, `Accept`, `Mcp-Session-Id`, `Mcp-Protocol-Version`,
+`Last-Event-ID`). A prefix is at most 32 printable ASCII characters,
+does not start with a space and does not end with a letter or digit
+(`"Bearer "`, not `"Bearer"`). The second header must differ from the
+first, ignoring case.
 
 Connector authors do not need this crate directly: `mesher-sdk`'s
 `manifest!` runs it at build time.

@@ -33,7 +33,7 @@ pub use skill::{
     skill_path, skill_uri, split_frontmatter, split_skill_uri, within_skill,
 };
 pub use validation::{
-    JSON_SCHEMA_2020_12, McpDef, RESERVED_TOOL_NAMES, SchemaError, SchemaValidator,
-    TOOL_NAME_MAX_LEN, is_camel_case, validate,
+    AUTH_HEADER_MAX_LEN, AUTH_PREFIX_MAX_LEN, JSON_SCHEMA_2020_12, KEY_URL_MAX_LEN, McpDef,
+    RESERVED_TOOL_NAMES, SchemaError, SchemaValidator, TOOL_NAME_MAX_LEN, is_camel_case, validate,
 };
 pub use violation::{ManifestViolation, ManifestViolations, Rule};
