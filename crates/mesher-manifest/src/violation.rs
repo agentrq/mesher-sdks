@@ -38,7 +38,7 @@ pub enum Rule {
     IconSrc,
     /// A `data:` icon is not a safe PNG or SVG (see [`icon`](crate::icon)).
     IconContent,
-    /// A connector has no icon.
+    /// A connector has no `data:` icon.
     IconMissing,
     /// An http allowlist entry uses plain http without `allowInsecure`.
     InsecureHttpAllow,

@@ -528,7 +528,10 @@ fn rules_table() {
         (
             "icon http",
             vec![("/icons/0/src", json!("http://example.com/i.png"))],
-            vec![(Rule::IconSrc, "/icons/0/src")],
+            vec![
+                (Rule::IconMissing, "/icons"),
+                (Rule::IconSrc, "/icons/0/src"),
+            ],
         ),
         (
             "icon javascript",
@@ -562,6 +565,11 @@ fn rules_table() {
         (
             "icon missing",
             vec![("/icons", json!([]))],
+            vec![(Rule::IconMissing, "/icons")],
+        ),
+        (
+            "icon only https",
+            vec![("/icons/0/src", json!("https://example.com/i.png"))],
             vec![(Rule::IconMissing, "/icons")],
         ),
         (
@@ -968,7 +976,7 @@ fn non_object_manifest_reports_only_schema_errors() {
 fn wrongly_shaped_entries_are_skipped_by_rules() {
     let manifest = json!({
         "name": "x", "version": "1.0.0",
-        "icons": [7, { "src": 7 }],
+        "icons": [7, { "src": 7 }, { "src": "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>" }],
         "tools": [7, { "name": 7, "inputSchema": { "type": "object" }, "_meta": 1 }],
         "prompts": "nope", "inputs": [{ "name": 1 }], "resources": [3],
         "auth": { "schemes": [7, { "type": "oauth2", "scopes": [7, { "name": 1 }, {}] }] }
@@ -1144,7 +1152,8 @@ fn only_a_connector_must_have_an_icon() {
     assert_eq!(missing.len(), 1, "{missing:?}");
     assert_eq!(
         missing[0].to_string(),
-        "/icons: a connector needs an icon: a PNG or SVG data: URI, or an https: URL [icon-missing]"
+        "/icons: a connector needs a data: icon (PNG or SVG); a host does not fetch a \
+         component's https: icons [icon-missing]"
     );
     let mut remote = connector.clone();
     set(

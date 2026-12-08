@@ -241,7 +241,10 @@ mod tests {
             r#"{"manifestVersion":1,"mcpVersion":"2025-11-25","name":"echo","group":"utilities","category":"utilities","version":"0.1.0"}"#,
         );
         let code = expand_or_error(r#""manifest.json""#, Some(&dir));
-        assert!(code.contains("/icons: a connector needs an icon"), "{code}");
+        assert!(
+            code.contains("/icons: a connector needs a data: icon"),
+            "{code}"
+        );
         let dir = dir_with(
             "bad-icon",
             &ECHO.replace(

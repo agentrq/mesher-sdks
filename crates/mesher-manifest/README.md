@@ -29,11 +29,12 @@ The table is `mesher_manifest::taxonomy::GROUPS`; nothing else is accepted:
 | `utilities` (Utilities) | `utilities` |
 | `social-media` (Social media) | `social-media` |
 
-Every connector needs at least one icon in `icons` (a workflow, and a
-remote server's manifest, which the host builds, do not). An icon `src` is
-an `https:` URL or a `data:` URI. A `data:` icon is checked here, so the
-build fails on a bad one. The host checks an `https:` one when it fetches
-it. Either way the icon must be:
+Every connector carries its icon: at least one `data:` icon in `icons`,
+checked here, so the build fails on a bad one. A host loads a component
+without going to the network, so it does not fetch a component's `https:`
+icons. A workflow, and a remote server's manifest, which the host builds,
+need none; the host fetches and checks a remote server's `https:` icons.
+Either way the icon must be:
 
 - **PNG** (`image/png`): 16 to 1024 pixels a side. Every chunk CRC must
   match, and nothing may follow `IEND`. Only the chunks that draw the
