@@ -11,6 +11,7 @@
 //! [`SchemaValidator`] brings them in.
 
 mod connector_id;
+pub mod icon;
 mod manifest;
 mod revision;
 mod scope;
@@ -21,6 +22,7 @@ mod violation;
 pub mod workflow;
 
 pub use connector_id::{CONNECTOR_ID_MAX_LEN, ConnectorId, InvalidConnectorId};
+pub use icon::{IconFormat, InvalidIcon, check_data_icon, check_icon};
 pub use manifest::*;
 pub use revision::McpRevision;
 pub use scope::OAuthScope;

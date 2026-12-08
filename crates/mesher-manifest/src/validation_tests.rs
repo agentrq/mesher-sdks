@@ -66,7 +66,7 @@ fn good() -> Value {
         "version": "0.1.0-beta.1+build.5",
         "description": "Read and send Gmail messages",
         "websiteUrl": "https://mail.google.com",
-        "icons": [{ "src": "data:image/svg+xml;base64,PHN2Zy8+", "mimeType": "image/svg+xml", "sizes": ["any"] }],
+        "icons": [{ "src": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=", "mimeType": "image/svg+xml", "sizes": ["any"] }],
         "tools": [{
             "name": "sendEmail",
             "title": "Send email",
@@ -554,7 +554,25 @@ fn rules_table() {
                 "/prompts/0/icons",
                 json!([{ "src": "file:///i.png" }, { "src": "DATA:image/png;base64,AA==" }]),
             )],
-            vec![(Rule::IconSrc, "/prompts/0/icons/0/src")],
+            vec![
+                (Rule::IconSrc, "/prompts/0/icons/0/src"),
+                (Rule::IconContent, "/prompts/0/icons/1/src"),
+            ],
+        ),
+        (
+            "icon missing",
+            vec![("/icons", json!([]))],
+            vec![(Rule::IconMissing, "/icons")],
+        ),
+        (
+            "icon not an svg",
+            vec![("/icons/0/src", json!("data:image/svg+xml,<html/>"))],
+            vec![(Rule::IconContent, "/icons/0/src")],
+        ),
+        (
+            "icon with another mime type",
+            vec![("/tools/0/icons/0/src", json!("data:image/png;base64,AA=="))],
+            vec![(Rule::IconContent, "/tools/0/icons/0/src")],
         ),
         // http allowlist.
         (
@@ -950,13 +968,17 @@ fn non_object_manifest_reports_only_schema_errors() {
 fn wrongly_shaped_entries_are_skipped_by_rules() {
     let manifest = json!({
         "name": "x", "version": "1.0.0",
+        "icons": [7, { "src": 7 }],
         "tools": [7, { "name": 7, "inputSchema": { "type": "object" }, "_meta": 1 }],
         "prompts": "nope", "inputs": [{ "name": 1 }], "resources": [3],
         "auth": { "schemes": [7, { "type": "oauth2", "scopes": [7, { "name": 1 }, {}] }] }
     });
     assert_eq!(violations_of(&manifest, &FakeSchemas::default()), []);
-    let manifest = json!({ "name": "x", "version": "1.0.0", "auth": 1 });
-    assert_eq!(violations_of(&manifest, &FakeSchemas::default()), []);
+    let manifest = json!({ "name": "x", "version": "1.0.0", "auth": 1, "icons": 1 });
+    assert_eq!(
+        violations_of(&manifest, &FakeSchemas::default()),
+        [(Rule::IconMissing, "/icons".to_owned())]
+    );
 }
 
 #[test]
@@ -1112,4 +1134,29 @@ fn a_workflow_graph_is_checked_with_paths_under_the_block() {
             .iter()
             .all(|(rule, _)| *rule != Rule::WorkflowGraph)
     );
+}
+
+#[test]
+fn only_a_connector_must_have_an_icon() {
+    let mut connector = good();
+    connector.as_object_mut().unwrap().remove("icons");
+    let missing = validate(&connector, &FakeSchemas::default());
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert_eq!(
+        missing[0].to_string(),
+        "/icons: a connector needs an icon: a PNG or SVG data: URI, or an https: URL [icon-missing]"
+    );
+    let mut remote = connector.clone();
+    set(
+        &mut remote,
+        "/remote",
+        json!({ "url": "https://example.com/mcp" }),
+    );
+    set(
+        &mut remote,
+        "/permissions/http/allow/0",
+        json!("https://example.com"),
+    );
+    assert_eq!(validate(&remote, &FakeSchemas::default()), []);
+    assert_eq!(validate(&workflow_manifest(), &FakeSchemas::default()), []);
 }

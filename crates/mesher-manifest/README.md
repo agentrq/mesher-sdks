@@ -29,6 +29,30 @@ The table is `mesher_manifest::taxonomy::GROUPS`; nothing else is accepted:
 | `utilities` (Utilities) | `utilities` |
 | `social-media` (Social media) | `social-media` |
 
+Every connector needs at least one icon in `icons` (a workflow, and a
+remote server's manifest, which the host builds, do not). An icon `src` is
+an `https:` URL or a `data:` URI. A `data:` icon is checked here, so the
+build fails on a bad one. The host checks an `https:` one when it fetches
+it. Either way the icon must be:
+
+- **PNG** (`image/png`): 16 to 1024 pixels a side. Every chunk CRC must
+  match, and nothing may follow `IEND`. Only the chunks that draw the
+  picture are allowed (`IHDR`, `PLTE`, `IDAT`, `IEND`, `tRNS`, `gAMA`,
+  `cHRM`, `sRGB`, `pHYs`, `bKGD`, `sBIT`). Text, EXIF, ICC profiles and
+  animation are refused: `oxipng --strip all icon.png` removes them.
+- **SVG** (`image/svg+xml`): plain UTF-8 XML (no DTD or entities) with an
+  `<svg xmlns="http://www.w3.org/2000/svg">` root. It may hold only shapes,
+  paths, gradients, clip paths, masks, groups, `<use>`, `<symbol>`, text,
+  `<title>` and `<desc>`, with presentation attributes. Every `href` and
+  `url()` must point to an `#id` inside the icon. Scripts, `on*`
+  handlers, `<style>`, `<foreignObject>`, `<image>`, links and anything
+  in another namespace are refused (Inkscape's or Illustrator's extra
+  elements and attributes included: export as plain SVG).
+- At most 64 KiB, decoded.
+
+`mesher_manifest::icon::check_icon(mime_type, bytes)` runs the same
+checks on any icon.
+
 Connector authors do not need this crate directly: `mesher-sdk`'s
 `manifest!` runs it at build time.
 

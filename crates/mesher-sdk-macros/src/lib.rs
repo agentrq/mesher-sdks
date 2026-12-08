@@ -147,7 +147,7 @@ mod tests {
 
     use super::*;
 
-    const ECHO: &str = r#"{"manifestVersion":1,"mcpVersion":"2025-11-25","name":"echo","group":"utilities","category":"utilities","version":"0.1.0"}"#;
+    const ECHO: &str = r#"{"manifestVersion":1,"mcpVersion":"2025-11-25","name":"echo","group":"utilities","category":"utilities","version":"0.1.0","icons":[{"src":"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4="}]}"#;
 
     /// A fresh directory holding `manifest.json` with `contents`.
     fn dir_with(name: &str, contents: &str) -> PathBuf {
@@ -225,7 +225,7 @@ mod tests {
     fn reports_every_domain_violation() {
         let dir = dir_with(
             "rules",
-            r#"{"manifestVersion":1,"mcpVersion":"2025-11-25","name":"Bad Name","group":"utilities","category":"nope","version":"one"}"#,
+            r#"{"manifestVersion":1,"mcpVersion":"2025-11-25","name":"Bad Name","group":"utilities","category":"nope","version":"one","icons":[{"src":"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4="}]}"#,
         );
         let code = expand_or_error(r#""manifest.json""#, Some(&dir));
         assert!(code.contains("invalid manifest (3 violations)"), "{code}");
@@ -235,10 +235,32 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_connector_without_a_safe_icon() {
+        let dir = dir_with(
+            "no-icon",
+            r#"{"manifestVersion":1,"mcpVersion":"2025-11-25","name":"echo","group":"utilities","category":"utilities","version":"0.1.0"}"#,
+        );
+        let code = expand_or_error(r#""manifest.json""#, Some(&dir));
+        assert!(code.contains("/icons: a connector needs an icon"), "{code}");
+        let dir = dir_with(
+            "bad-icon",
+            &ECHO.replace(
+                "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=",
+                "PHN2Zy8+",
+            ),
+        );
+        let code = expand_or_error(r#""manifest.json""#, Some(&dir));
+        assert!(
+            code.contains("/icons/0/src: an SVG icon's root must be"),
+            "{code}"
+        );
+    }
+
+    #[test]
     fn reports_a_shape_the_model_rejects() {
         let dir = dir_with(
             "model",
-            r#"{"manifestVersion":1,"mcpVersion":"2025-11-25","name":"echo","group":"utilities","category":"utilities","version":"0.1.0","extra":true}"#,
+            r#"{"manifestVersion":1,"mcpVersion":"2025-11-25","name":"echo","group":"utilities","category":"utilities","version":"0.1.0","extra":true,"icons":[{"src":"data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4="}]}"#,
         );
         let code = expand_or_error(r#""manifest.json""#, Some(&dir));
         assert!(code.contains("unknown field `extra`"), "{code}");

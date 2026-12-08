@@ -9,6 +9,7 @@ use std::collections::HashSet;
 
 use serde_json::{Map, Value};
 
+use crate::icon::check_data_icon;
 use crate::taxonomy::{Classification, InvalidClassification};
 use crate::violation::pointer;
 use crate::workflow::WorkflowSpec;
@@ -141,6 +142,7 @@ pub fn validate(raw: &Value, schemas: &dyn SchemaValidator) -> Vec<ManifestViola
     check.semver(root);
     check.classification(root);
     check.implementation(root);
+    check.icon_required(root);
     check.icons("", root);
     check.tools(root);
     for (key, def) in [
@@ -257,16 +259,40 @@ impl Checker<'_> {
         }
     }
 
+    /// A connector needs an icon. A workflow and a remote server's
+    /// manifest are the host's to build: it fills theirs when it can.
+    fn icon_required(&mut self, root: &Map<String, Value>) {
+        let has_icon = matches!(root.get("icons"), Some(Value::Array(icons)) if !icons.is_empty());
+        if !has_icon && !root.contains_key("workflow") && !root.contains_key("remote") {
+            self.push(
+                "/icons".into(),
+                Rule::IconMissing,
+                "a connector needs an icon: a PNG or SVG data: URI, or an https: URL",
+            );
+        }
+    }
+
+    /// Checks every icon's `src`, and what a `data:` one holds. An `https:`
+    /// icon is the host's to check when it fetches it.
     fn icons(&mut self, base: &str, owner: &Map<String, Value>) {
         for (path, icon) in entries(base, owner, "icons") {
-            if let Some(Value::String(src)) = icon.get("src")
-                && !is_allowed_icon_src(src)
-            {
+            let Some(Value::String(src)) = icon.get("src") else {
+                continue;
+            };
+            if !is_allowed_icon_src(src) {
                 self.push(
                     pointer(&path, "src"),
                     Rule::IconSrc,
                     "icon src must be an https: URL or a data: URI",
                 );
+            } else if src
+                .get(..5)
+                .is_some_and(|s| s.eq_ignore_ascii_case("data:"))
+            {
+                let declared = icon.get("mimeType").and_then(Value::as_str);
+                if let Err(err) = check_data_icon(src, declared) {
+                    self.push(pointer(&path, "src"), Rule::IconContent, err.to_string());
+                }
             }
         }
     }

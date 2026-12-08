@@ -36,6 +36,10 @@ pub enum Rule {
     InvalidJsonSchema,
     /// An icon `src` is neither `https:` nor `data:`.
     IconSrc,
+    /// A `data:` icon is not a safe PNG or SVG (see [`icon`](crate::icon)).
+    IconContent,
+    /// A connector has no icon.
+    IconMissing,
     /// An http allowlist entry uses plain http without `allowInsecure`.
     InsecureHttpAllow,
     /// An http allowlist entry is not an http(s) origin.
@@ -77,6 +81,8 @@ impl fmt::Display for Rule {
             Self::RemoteRef => "remote-ref",
             Self::InvalidJsonSchema => "invalid-json-schema",
             Self::IconSrc => "icon-src",
+            Self::IconContent => "icon-content",
+            Self::IconMissing => "icon-missing",
             Self::InsecureHttpAllow => "insecure-http-allow",
             Self::InvalidHttpAllow => "invalid-http-allow",
             Self::RemoteUrl => "remote-url",
@@ -181,6 +187,8 @@ mod tests {
             (Rule::RemoteRef, "remote-ref"),
             (Rule::InvalidJsonSchema, "invalid-json-schema"),
             (Rule::IconSrc, "icon-src"),
+            (Rule::IconContent, "icon-content"),
+            (Rule::IconMissing, "icon-missing"),
             (Rule::InsecureHttpAllow, "insecure-http-allow"),
             (Rule::InvalidHttpAllow, "invalid-http-allow"),
             (Rule::RemoteUrl, "remote-url"),
