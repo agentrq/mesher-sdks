@@ -924,6 +924,102 @@ fn rules_table() {
             vec![],
         ),
         (
+            "a key check with a key scheme",
+            vec![(
+                "/remote",
+                json!({ "url": "https://example.com/mcp",
+                        "keyCheck": { "tool": "list_workspaces.v2-x", "arguments": { "limit": 1 } } }),
+            )],
+            vec![],
+        ),
+        (
+            "a key check with a tool name MCP would not use",
+            vec![(
+                "/remote",
+                json!({ "url": "https://example.com/mcp", "keyCheck": { "tool": "list workspaces" } }),
+            )],
+            vec![(Rule::KeyCheck, "/remote/keyCheck/tool")],
+        ),
+        (
+            "a key check with an empty tool name",
+            vec![(
+                "/remote",
+                json!({ "url": "https://example.com/mcp", "keyCheck": { "tool": "" } }),
+            )],
+            vec![(Rule::KeyCheck, "/remote/keyCheck/tool")],
+        ),
+        (
+            "a key check with the longest tool name",
+            vec![(
+                "/remote",
+                json!({ "url": "https://example.com/mcp",
+                        "keyCheck": { "tool": "a".repeat(KEY_CHECK_TOOL_MAX_LEN) } }),
+            )],
+            vec![],
+        ),
+        (
+            "a key check with a tool name one too long",
+            vec![(
+                "/remote",
+                json!({ "url": "https://example.com/mcp",
+                        "keyCheck": { "tool": "a".repeat(KEY_CHECK_TOOL_MAX_LEN + 1) } }),
+            )],
+            vec![(Rule::KeyCheck, "/remote/keyCheck/tool")],
+        ),
+        (
+            "a key check with arguments at the limit",
+            vec![(
+                "/remote",
+                // `{"a":"…"}` is 8 bytes around the value.
+                json!({ "url": "https://example.com/mcp",
+                        "keyCheck": { "tool": "t", "arguments": { "a": "x".repeat(KEY_CHECK_ARGUMENTS_MAX_LEN - 8) } } }),
+            )],
+            vec![],
+        ),
+        (
+            "a key check with arguments too long",
+            vec![(
+                "/remote",
+                json!({ "url": "https://example.com/mcp",
+                        "keyCheck": { "tool": "t", "arguments": { "a": "x".repeat(KEY_CHECK_ARGUMENTS_MAX_LEN - 7) } } }),
+            )],
+            vec![(Rule::KeyCheck, "/remote/keyCheck/arguments")],
+        ),
+        (
+            "a key check with no scheme taking a key",
+            vec![
+                (
+                    "/auth/schemes",
+                    json!([{ "type": "oauth2", "grants": ["client_credentials"],
+                             "tokenUrl": "https://example.com/token" }]),
+                ),
+                (
+                    "/remote",
+                    json!({ "url": "https://example.com/mcp", "keyCheck": { "tool": "t" } }),
+                ),
+            ],
+            vec![(Rule::KeyCheck, "/remote/keyCheck")],
+        ),
+        (
+            "a key check of the wrong shape is left to the schema",
+            vec![(
+                "/remote",
+                json!({ "url": "https://example.com/mcp", "keyCheck": { "tool": 7 } }),
+            )],
+            vec![],
+        ),
+        (
+            "a key check with no auth",
+            vec![
+                ("/auth", json!(null)),
+                (
+                    "/remote",
+                    json!({ "url": "https://example.com/mcp", "keyCheck": { "tool": "t" } }),
+                ),
+            ],
+            vec![(Rule::KeyCheck, "/remote/keyCheck")],
+        ),
+        (
             "remote on another origin",
             vec![("/remote", json!({ "url": "https://example.com:444/mcp" }))],
             vec![(Rule::RemoteUrl, "/remote/url")],
