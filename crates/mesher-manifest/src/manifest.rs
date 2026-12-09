@@ -124,6 +124,27 @@ impl Manifest {
 pub struct Remote {
     /// Its Streamable HTTP endpoint.
     pub url: String,
+    /// A read-only tool the host calls when a key is saved, for a server
+    /// that lists its tools for any key and refuses a wrong one only when a
+    /// tool is called.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_check: Option<KeyCheck>,
+}
+
+/// The call that tells whether a remote server takes a key: a read-only
+/// tool, by its name on the server, with its arguments.
+///
+/// ```json
+/// "keyCheck": { "tool": "list_workspaces" }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct KeyCheck {
+    /// The tool's name on the server.
+    pub tool: String,
+    /// Its arguments: an object, empty when left out.
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub arguments: serde_json::Map<String, Value>,
 }
 
 /// An MCP `Icon`.
@@ -1127,6 +1148,38 @@ mod tests {
         let header = json!({ "in": "header", "name": "Authorization" });
         let injection: Injection = serde_json::from_value(header).unwrap();
         assert_eq!(injection.location, InjectionLocation::Header);
+    }
+
+    #[test]
+    fn a_remote_key_check_round_trips() {
+        let raw = json!({ "url": "https://mcp.example/mcp",
+                          "keyCheck": { "tool": "list_workspaces", "arguments": { "limit": 1 } } });
+        let remote: Remote = serde_json::from_value(raw.clone()).unwrap();
+        let check = remote.key_check.as_ref().unwrap();
+        assert_eq!(check.tool, "list_workspaces");
+        assert_eq!(check.arguments["limit"], 1);
+        assert_eq!(serde_json::to_value(&remote).unwrap(), raw);
+        // No arguments: an empty object, left out again; no check at all.
+        let bare = json!({ "url": "https://mcp.example/mcp", "keyCheck": { "tool": "t" } });
+        let remote: Remote = serde_json::from_value(bare.clone()).unwrap();
+        assert!(remote.key_check.as_ref().unwrap().arguments.is_empty());
+        assert_eq!(serde_json::to_value(&remote).unwrap(), bare);
+        let none: Remote = serde_json::from_value(json!({ "url": "https://m/mcp" })).unwrap();
+        assert_eq!(none.key_check, None);
+        assert_eq!(
+            serde_json::to_value(&none).unwrap(),
+            json!({ "url": "https://m/mcp" })
+        );
+        for wrong in [
+            json!({ "url": "https://m/mcp", "keyCheck": { "tool": "t", "args": {} } }),
+            json!({ "url": "https://m/mcp", "keyCheck": { "tool": "t", "arguments": [] } }),
+            json!({ "url": "https://m/mcp", "keyCheck": {} }),
+        ] {
+            assert!(
+                serde_json::from_value::<Remote>(wrong.clone()).is_err(),
+                "{wrong}"
+            );
+        }
     }
 
     #[test]

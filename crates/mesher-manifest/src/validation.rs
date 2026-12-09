@@ -474,12 +474,7 @@ impl Checker<'_> {
             }
             let takes_key = entries("/auth", auth, "schemes")
                 .into_iter()
-                .any(|(_, scheme)| {
-                    matches!(
-                        scheme.get("type").and_then(Value::as_str),
-                        Some("header" | "bearer" | "query")
-                    )
-                });
+                .any(|(_, scheme)| takes_key(scheme));
             if !takes_key {
                 let message = "no header, bearer or query scheme takes a key";
                 self.push("/auth/keyUrl".to_owned(), Rule::KeyUrl, message);
@@ -660,6 +655,9 @@ impl Checker<'_> {
                 message,
             );
         }
+        if let Some(check) = root.get("remote").and_then(|remote| remote.get("keyCheck")) {
+            self.key_check(root, check);
+        }
         let path = "/remote/url".to_owned();
         let parsed = url::Url::parse(url).ok().filter(|parsed| {
             matches!(parsed.scheme(), "https" | "http")
@@ -692,6 +690,69 @@ impl Checker<'_> {
     }
 }
 
+impl Checker<'_> {
+    /// Checks `remote.keyCheck`: a tool name as MCP recommends one, arguments
+    /// of at most [`KEY_CHECK_ARGUMENTS_MAX_LEN`] bytes, and a scheme that
+    /// takes a key, which is what it checks.
+    fn key_check(&mut self, root: &Map<String, Value>, check: &Value) {
+        // A check of another shape is the schema's to report, alone.
+        let Value::Object(check) = check else {
+            return;
+        };
+        if let Some(Value::String(tool)) = check.get("tool")
+            && !is_remote_tool_name(tool)
+        {
+            // Quoted cut to the longest name: a huge one is not repeated.
+            let shown: String = tool.chars().take(KEY_CHECK_TOOL_MAX_LEN).collect();
+            let more = if shown.len() < tool.len() { "…" } else { "" };
+            let message = format!(
+                "{shown:?}{more} is not a tool name of 1 to {KEY_CHECK_TOOL_MAX_LEN} letters, digits, '_', '-' or '.'"
+            );
+            self.push("/remote/keyCheck/tool".to_owned(), Rule::KeyCheck, message);
+        }
+        if let Some(arguments @ Value::Object(_)) = check.get("arguments")
+            && arguments.to_string().len() > KEY_CHECK_ARGUMENTS_MAX_LEN
+        {
+            let message = format!("longer than {KEY_CHECK_ARGUMENTS_MAX_LEN} bytes as JSON");
+            self.push(
+                "/remote/keyCheck/arguments".to_owned(),
+                Rule::KeyCheck,
+                message,
+            );
+        }
+        let takes_key = root
+            .get("auth")
+            .and_then(Value::as_object)
+            .is_some_and(|auth| {
+                entries("/auth", auth, "schemes")
+                    .into_iter()
+                    .any(|(_, scheme)| takes_key(scheme))
+            });
+        if !takes_key {
+            let message = "no header, bearer or query scheme takes a key";
+            self.push("/remote/keyCheck".to_owned(), Rule::KeyCheck, message);
+        }
+    }
+}
+
+/// Whether an auth scheme takes a key: `header`, `bearer` or `query`.
+fn takes_key(scheme: &Value) -> bool {
+    matches!(
+        scheme.get("type").and_then(Value::as_str),
+        Some("header" | "bearer" | "query")
+    )
+}
+
+/// A tool name as MCP recommends one (SEP-986): 1 to
+/// [`KEY_CHECK_TOOL_MAX_LEN`] ASCII letters, digits, `_`, `-` or `.`.
+fn is_remote_tool_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= KEY_CHECK_TOOL_MAX_LEN
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'))
+}
+
 /// The entries of the array `owner[key]`, with their JSON Pointers below
 /// `base`, the pointer to `owner`.
 fn entries<'a>(base: &str, owner: &'a Map<String, Value>, key: &str) -> Vec<(String, &'a Value)> {
@@ -708,6 +769,12 @@ fn entries<'a>(base: &str, owner: &'a Map<String, Value>, key: &str) -> Vec<(Str
 
 /// The longest `auth.keyUrl`, in bytes.
 pub const KEY_URL_MAX_LEN: usize = 2048;
+
+/// The longest `remote.keyCheck.tool`, in bytes: MCP's recommended limit.
+pub const KEY_CHECK_TOOL_MAX_LEN: usize = 128;
+
+/// The longest `remote.keyCheck.arguments`, in bytes of JSON.
+pub const KEY_CHECK_ARGUMENTS_MAX_LEN: usize = 4096;
 
 /// The longest header name of a `header` scheme, in bytes.
 pub const AUTH_HEADER_MAX_LEN: usize = 128;

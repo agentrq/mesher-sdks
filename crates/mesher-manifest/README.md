@@ -84,6 +84,23 @@ does not start with a space and does not end with a letter or digit
 (`"Bearer "`, not `"Bearer"`). The second header must differ from the
 first, ignoring case.
 
+Some remote MCP servers list their tools for any key and refuse a wrong one
+only when a tool is called. Their `remote` block can name a read-only tool
+that the host calls, with its arguments, when a key is saved, so a wrong key
+is refused there rather than at the first call:
+
+```json
+"remote": {
+  "url": "https://mcp.example.com/mcp",
+  "keyCheck": { "tool": "list_workspaces", "arguments": {} }
+}
+```
+
+`tool` is the tool's name on the server: 1 to 128 ASCII letters, digits,
+`_`, `-` or `.`, as MCP recommends. `arguments` is an object of at most 4096
+bytes as JSON, empty when left out. A `header`, `bearer` or `query` scheme
+must take the key it checks.
+
 Connector authors do not need this crate directly: `mesher-sdk`'s
 `manifest!` runs it at build time.
 

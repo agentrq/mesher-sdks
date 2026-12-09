@@ -924,6 +924,126 @@ fn rules_table() {
             vec![],
         ),
         (
+            "a key check with a key scheme",
+            vec![(
+                "/remote",
+                json!({ "url": "https://example.com/mcp",
+                        "keyCheck": { "tool": "list_workspaces.v2-x", "arguments": { "limit": 1 } } }),
+            )],
+            vec![],
+        ),
+        (
+            "a key check with a tool name MCP would not use",
+            vec![(
+                "/remote",
+                json!({ "url": "https://example.com/mcp", "keyCheck": { "tool": "list workspaces" } }),
+            )],
+            vec![(Rule::KeyCheck, "/remote/keyCheck/tool")],
+        ),
+        (
+            "a key check with an empty tool name",
+            vec![(
+                "/remote",
+                json!({ "url": "https://example.com/mcp", "keyCheck": { "tool": "" } }),
+            )],
+            vec![(Rule::KeyCheck, "/remote/keyCheck/tool")],
+        ),
+        (
+            "a key check with the longest tool name",
+            vec![(
+                "/remote",
+                json!({ "url": "https://example.com/mcp",
+                        "keyCheck": { "tool": "a".repeat(KEY_CHECK_TOOL_MAX_LEN) } }),
+            )],
+            vec![],
+        ),
+        (
+            "a key check with a tool name one too long",
+            vec![(
+                "/remote",
+                json!({ "url": "https://example.com/mcp",
+                        "keyCheck": { "tool": "a".repeat(KEY_CHECK_TOOL_MAX_LEN + 1) } }),
+            )],
+            vec![(Rule::KeyCheck, "/remote/keyCheck/tool")],
+        ),
+        (
+            "a key check with arguments at the limit",
+            vec![(
+                "/remote",
+                // `{"a":"…"}` is 8 bytes around the value.
+                json!({ "url": "https://example.com/mcp",
+                        "keyCheck": { "tool": "t", "arguments": { "a": "x".repeat(KEY_CHECK_ARGUMENTS_MAX_LEN - 8) } } }),
+            )],
+            vec![],
+        ),
+        (
+            "a key check with arguments too long",
+            vec![(
+                "/remote",
+                json!({ "url": "https://example.com/mcp",
+                        "keyCheck": { "tool": "t", "arguments": { "a": "x".repeat(KEY_CHECK_ARGUMENTS_MAX_LEN - 7) } } }),
+            )],
+            vec![(Rule::KeyCheck, "/remote/keyCheck/arguments")],
+        ),
+        (
+            "a key check with no scheme taking a key",
+            vec![
+                (
+                    "/auth/schemes",
+                    json!([{ "type": "oauth2", "grants": ["client_credentials"],
+                             "tokenUrl": "https://example.com/token" }]),
+                ),
+                (
+                    "/remote",
+                    json!({ "url": "https://example.com/mcp", "keyCheck": { "tool": "t" } }),
+                ),
+            ],
+            vec![(Rule::KeyCheck, "/remote/keyCheck")],
+        ),
+        (
+            "a key check of the wrong shape is left to the schema",
+            vec![(
+                "/remote",
+                json!({ "url": "https://example.com/mcp", "keyCheck": { "tool": 7 } }),
+            )],
+            vec![],
+        ),
+        (
+            "a key check that is not an object is left to the schema",
+            vec![
+                (
+                    "/auth/schemes",
+                    json!([{ "type": "oauth2", "grants": ["client_credentials"],
+                             "tokenUrl": "https://example.com/token" }]),
+                ),
+                (
+                    "/remote",
+                    json!({ "url": "https://example.com/mcp", "keyCheck": "list_workspaces" }),
+                ),
+            ],
+            vec![],
+        ),
+        (
+            "long arguments that are not an object are left to the schema",
+            vec![(
+                "/remote",
+                json!({ "url": "https://example.com/mcp",
+                        "keyCheck": { "tool": "t", "arguments": "x".repeat(KEY_CHECK_ARGUMENTS_MAX_LEN) } }),
+            )],
+            vec![],
+        ),
+        (
+            "a key check with no auth",
+            vec![
+                ("/auth", json!(null)),
+                (
+                    "/remote",
+                    json!({ "url": "https://example.com/mcp", "keyCheck": { "tool": "t" } }),
+                ),
+            ],
+            vec![(Rule::KeyCheck, "/remote/keyCheck")],
+        ),
+        (
             "remote on another origin",
             vec![("/remote", json!({ "url": "https://example.com:444/mcp" }))],
             vec![(Rule::RemoteUrl, "/remote/url")],
@@ -1117,6 +1237,38 @@ fn messages_explain_the_rule() {
             "/remote/url: \"x\" is not an http(s) URL without user info or fragment [remote-url]",
             "/remote/url: https://example.com:444 must be in permissions.http.allow [remote-url]",
         ]
+    );
+}
+
+#[test]
+fn a_bad_key_check_tool_is_quoted_cut_to_the_longest_name() {
+    let message = |tool: &str| {
+        let mut manifest = good();
+        set(
+            &mut manifest,
+            "/remote",
+            json!({ "url": "https://example.com/mcp", "keyCheck": { "tool": tool } }),
+        );
+        validate(&manifest, &FakeSchemas::default())
+            .into_iter()
+            .map(|v| v.to_string())
+            .find(|m| m.starts_with("/remote/keyCheck/tool"))
+            .unwrap()
+    };
+    let longest = "é".repeat(KEY_CHECK_TOOL_MAX_LEN);
+    assert_eq!(
+        message(&format!("{longest}{}", "x".repeat(1 << 20))),
+        format!(
+            "/remote/keyCheck/tool: {longest:?}… is not a tool name of 1 to \
+             {KEY_CHECK_TOOL_MAX_LEN} letters, digits, '_', '-' or '.' [key-check]"
+        )
+    );
+    assert_eq!(
+        message(&longest),
+        format!(
+            "/remote/keyCheck/tool: {longest:?} is not a tool name of 1 to \
+             {KEY_CHECK_TOOL_MAX_LEN} letters, digits, '_', '-' or '.' [key-check]"
+        )
     );
 }
 

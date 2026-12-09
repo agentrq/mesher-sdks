@@ -49,6 +49,9 @@ pub enum Rule {
     /// `auth.keyUrl` is not an `https:` URL of printable ASCII, or no
     /// scheme takes a key.
     KeyUrl,
+    /// `remote.keyCheck` names a tool MCP would not, has arguments that are
+    /// too long, or no scheme takes a key for it to check.
+    KeyCheck,
     /// A `header` scheme's header name is not a token or is one the host
     /// sets, or its prefix is not printable ASCII, starts with a space or
     /// ends with a letter or digit.
@@ -94,6 +97,7 @@ impl fmt::Display for Rule {
             Self::InvalidHttpAllow => "invalid-http-allow",
             Self::RemoteUrl => "remote-url",
             Self::KeyUrl => "key-url",
+            Self::KeyCheck => "key-check",
             Self::AuthHeader => "auth-header",
             Self::RemoteFs => "remote-fs",
             Self::RemoteCommands => "remote-commands",
@@ -202,6 +206,7 @@ mod tests {
             (Rule::InvalidHttpAllow, "invalid-http-allow"),
             (Rule::RemoteUrl, "remote-url"),
             (Rule::KeyUrl, "key-url"),
+            (Rule::KeyCheck, "key-check"),
             (Rule::AuthHeader, "auth-header"),
             (Rule::RemoteFs, "remote-fs"),
             (Rule::RemoteCommands, "remote-commands"),
