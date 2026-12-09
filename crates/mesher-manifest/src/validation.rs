@@ -695,15 +695,22 @@ impl Checker<'_> {
     /// of at most [`KEY_CHECK_ARGUMENTS_MAX_LEN`] bytes, and a scheme that
     /// takes a key, which is what it checks.
     fn key_check(&mut self, root: &Map<String, Value>, check: &Value) {
+        // A check of another shape is the schema's to report, alone.
+        let Value::Object(check) = check else {
+            return;
+        };
         if let Some(Value::String(tool)) = check.get("tool")
             && !is_remote_tool_name(tool)
         {
+            // Quoted cut to the longest name: a huge one is not repeated.
+            let shown: String = tool.chars().take(KEY_CHECK_TOOL_MAX_LEN).collect();
+            let more = if shown.len() < tool.len() { "…" } else { "" };
             let message = format!(
-                "{tool:?} is not a tool name of 1 to {KEY_CHECK_TOOL_MAX_LEN} letters, digits, '_', '-' or '.'"
+                "{shown:?}{more} is not a tool name of 1 to {KEY_CHECK_TOOL_MAX_LEN} letters, digits, '_', '-' or '.'"
             );
             self.push("/remote/keyCheck/tool".to_owned(), Rule::KeyCheck, message);
         }
-        if let Some(arguments) = check.get("arguments")
+        if let Some(arguments @ Value::Object(_)) = check.get("arguments")
             && arguments.to_string().len() > KEY_CHECK_ARGUMENTS_MAX_LEN
         {
             let message = format!("longer than {KEY_CHECK_ARGUMENTS_MAX_LEN} bytes as JSON");

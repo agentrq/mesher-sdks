@@ -1009,6 +1009,30 @@ fn rules_table() {
             vec![],
         ),
         (
+            "a key check that is not an object is left to the schema",
+            vec![
+                (
+                    "/auth/schemes",
+                    json!([{ "type": "oauth2", "grants": ["client_credentials"],
+                             "tokenUrl": "https://example.com/token" }]),
+                ),
+                (
+                    "/remote",
+                    json!({ "url": "https://example.com/mcp", "keyCheck": "list_workspaces" }),
+                ),
+            ],
+            vec![],
+        ),
+        (
+            "long arguments that are not an object are left to the schema",
+            vec![(
+                "/remote",
+                json!({ "url": "https://example.com/mcp",
+                        "keyCheck": { "tool": "t", "arguments": "x".repeat(KEY_CHECK_ARGUMENTS_MAX_LEN) } }),
+            )],
+            vec![],
+        ),
+        (
             "a key check with no auth",
             vec![
                 ("/auth", json!(null)),
@@ -1213,6 +1237,38 @@ fn messages_explain_the_rule() {
             "/remote/url: \"x\" is not an http(s) URL without user info or fragment [remote-url]",
             "/remote/url: https://example.com:444 must be in permissions.http.allow [remote-url]",
         ]
+    );
+}
+
+#[test]
+fn a_bad_key_check_tool_is_quoted_cut_to_the_longest_name() {
+    let message = |tool: &str| {
+        let mut manifest = good();
+        set(
+            &mut manifest,
+            "/remote",
+            json!({ "url": "https://example.com/mcp", "keyCheck": { "tool": tool } }),
+        );
+        validate(&manifest, &FakeSchemas::default())
+            .into_iter()
+            .map(|v| v.to_string())
+            .find(|m| m.starts_with("/remote/keyCheck/tool"))
+            .unwrap()
+    };
+    let longest = "é".repeat(KEY_CHECK_TOOL_MAX_LEN);
+    assert_eq!(
+        message(&format!("{longest}{}", "x".repeat(1 << 20))),
+        format!(
+            "/remote/keyCheck/tool: {longest:?}… is not a tool name of 1 to \
+             {KEY_CHECK_TOOL_MAX_LEN} letters, digits, '_', '-' or '.' [key-check]"
+        )
+    );
+    assert_eq!(
+        message(&longest),
+        format!(
+            "/remote/keyCheck/tool: {longest:?} is not a tool name of 1 to \
+             {KEY_CHECK_TOOL_MAX_LEN} letters, digits, '_', '-' or '.' [key-check]"
+        )
     );
 }
 
