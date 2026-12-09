@@ -36,11 +36,6 @@ confidence-threshold = 0.9
 # The allowlist is the policy, not what Cargo.lock uses today.
 unused-allowed-license = "allow"
 
-[licenses.private]
-# Only hooks/generic (publish = false); the library crates are on crates.io
-# and their licence is checked like any other.
-ignore = true
-
 [bans]
 multiple-versions = "allow"
 wildcards = "deny"

@@ -37,7 +37,7 @@ Build it with `cargo build --target wasm32-wasip1 --release`. A hook cannot
 reach the network, the files or the environment; it has the clock,
 randomness, 32 MiB of memory and 250 ms.
 [agentrq/mesher-hooks](https://github.com/agentrq/mesher-hooks) has the
-GitHub, Jira and Sentry hooks built on it.
+hooks built on it, `generic` (the one mesher.sh embeds) included.
 
 ## Licence
 
