@@ -22,7 +22,7 @@ The table is `mesher_manifest::taxonomy::GROUPS`; nothing else is accepted:
 | `sales-marketing` (Sales & marketing) | `crm`, `marketing` |
 | `finance` (Finance) | `payments`, `finance`, `crypto` |
 | `commerce` (Commerce) | `ecommerce`, `local-business`, `real-estate` |
-| `ai` (AI & Machine Learning) | `ai`, `video-audio`, `design`, `machine-learning` |
+| `ai` (AI & Machine Learning) | `ai`, `agent-orchestration`, `video-audio`, `design`, `machine-learning` |
 | `software` (Software & data) | `developer-tools`, `cloud-platforms`, `databases`, `security`, `search`, `iot` |
 | `data` (Public data & learning) | `government-legal`, `health`, `education`, `news` |
 | `travel` (Travel & entertainment) | `travel`, `entertainment` |
