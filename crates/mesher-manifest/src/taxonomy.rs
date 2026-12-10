@@ -89,6 +89,7 @@ pub const GROUPS: &[Group] = &[
         title: "AI & Machine Learning",
         categories: &[
             category("ai", "AI"),
+            category("agent-orchestration", "Agent orchestration"),
             category("video-audio", "Video & audio"),
             category("design", "Design"),
             category("machine-learning", "Machine learning"),
@@ -257,6 +258,9 @@ mod tests {
         assert_eq!(found.category.title, "Machine learning");
         assert_eq!(found.path(), "ai/machine-learning");
         assert_eq!(found.to_string(), "ai/machine-learning");
+        let found = Classification::parse("ai", "agent-orchestration").unwrap();
+        assert_eq!(found.category.title, "Agent orchestration");
+        assert_eq!(found.path(), "ai/agent-orchestration");
         assert_eq!(
             group("social-media").and_then(|g| g.category("social-media")),
             Some(&category("social-media", "Social media"))
@@ -282,6 +286,12 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "\"email\" is not a category of finance: use one of payments, finance, crypto"
+        );
+        let error = Classification::parse("ai", "agents").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "\"agents\" is not a category of ai: use one of ai, agent-orchestration, \
+             video-audio, design, machine-learning"
         );
         // A category of another group is not one of this group's.
         assert!(Classification::parse("utilities", "ai").is_err());
