@@ -220,3 +220,27 @@ fn a_timeout_or_catch_with_nothing_to_apply_to_changes_nothing() {
         json!({"timeoutSecs": 3, "then": "refund"})
     );
 }
+
+#[test]
+fn either_path_may_say_what_the_step_did_for_people() {
+    let ok = answer(Ok(Next::done(json!(7)).summary("7 rows imported")));
+    assert_eq!(ok["summary"], "7 rows imported");
+    let failed = answer(Err(Failure::new("401 from airtable")
+        .summary(String::from("Airtable refused the API key"))
+        .call("log", "write", json!({}), "report")));
+    assert_eq!(failed["summary"], "Airtable refused the API key");
+    assert_eq!(failed["message"], "401 from airtable");
+    // Without one, the answer has no summary at all: older hosts read it.
+    assert!(answer(Ok(Next::new())).get("summary").is_none());
+    assert!(
+        answer(Ok(Next::new().summary(" \n ")))
+            .get("summary")
+            .is_none()
+    );
+    let long = answer(Ok(Next::new().summary("x".repeat(SUMMARY_MAX_CHARS + 1))));
+    assert_eq!(
+        long["summary"].as_str().unwrap().chars().count(),
+        SUMMARY_MAX_CHARS
+    );
+    assert!(answer(Err(Failure::new("x"))).get("summary").is_none());
+}

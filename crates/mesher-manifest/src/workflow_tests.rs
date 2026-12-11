@@ -165,3 +165,23 @@ fn retries_show_in_the_text_and_the_json_only_when_set() {
     assert_eq!(json["steps"][0]["retries"], 2);
     assert!(json["steps"][1].get("retries").is_none());
 }
+
+#[test]
+fn a_summary_is_one_trimmed_line_of_at_most_255_characters() {
+    assert_eq!(
+        summary_line("  7 rows imported  ").as_deref(),
+        Some("7 rows imported")
+    );
+    assert_eq!(
+        summary_line("\n \r\nfirst\tline\nsecond").as_deref(),
+        Some("first line")
+    );
+    assert_eq!(summary_line(" \n\t "), None);
+    assert_eq!(summary_line(""), None);
+    let fits = "é".repeat(SUMMARY_MAX_CHARS);
+    assert_eq!(summary_line(&fits).as_deref(), Some(fits.as_str()));
+    let long = format!("{} {}", "a".repeat(SUMMARY_MAX_CHARS - 2), "bcd");
+    let cut = summary_line(&long).unwrap();
+    assert_eq!(cut.chars().count(), SUMMARY_MAX_CHARS - 1);
+    assert_eq!(cut, format!("{}…", "a".repeat(SUMMARY_MAX_CHARS - 2)));
+}
