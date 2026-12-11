@@ -10,11 +10,16 @@ use std::fmt::Write;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::ConnectorId;
+
 /// The most steps a workflow may declare.
 pub const MAX_STEPS: usize = 64;
 
 /// The most characters a step name may have.
 pub const STEP_NAME_MAX_LEN: usize = 64;
+
+/// The most connectors a workflow may say it uses.
+pub const MAX_USES: usize = 32;
 
 /// The most times a step may have a failed call made again.
 pub const MAX_RETRIES: u8 = 3;
@@ -63,6 +68,12 @@ pub struct WorkflowSpec {
     pub input: Option<Value>,
     /// The step functions, each with the steps that may follow it.
     pub steps: Vec<StepSpec>,
+    /// The connectors its steps call, as far as it knows them. The host
+    /// may refuse to start a run while one of them can't be reached, such
+    /// as one served by a machine that is offline. Optional: steps may
+    /// call connectors not listed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub uses: Vec<ConnectorId>,
 }
 
 /// One step function and what may follow it.
@@ -152,6 +163,24 @@ impl WorkflowSpec {
                         "{} makes a failed call again {} times, over the limit of {MAX_RETRIES}",
                         step.name, step.retries
                     ),
+                ));
+            }
+        }
+        if self.uses.len() > MAX_USES {
+            found.push((
+                "/uses".to_owned(),
+                format!(
+                    "a workflow names at most {MAX_USES} connectors it uses, not {}",
+                    self.uses.len()
+                ),
+            ));
+        }
+        let mut used = BTreeSet::new();
+        for (index, connector) in self.uses.iter().enumerate() {
+            if !used.insert(connector) {
+                found.push((
+                    format!("/uses/{index}"),
+                    format!("{connector} is named twice"),
                 ));
             }
         }

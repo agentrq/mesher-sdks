@@ -26,6 +26,7 @@ fn spec() -> WorkflowSpec {
             step("digest", &[], &["report"]),
             step("report", &[], &[]),
         ],
+        uses: Vec::new(),
     }
 }
 
@@ -76,6 +77,7 @@ fn the_step_count_is_bounded() {
         start: "a".into(),
         input: None,
         steps: Vec::new(),
+        uses: Vec::new(),
     };
     assert!(empty.violations().iter().any(|(p, _)| p == "/steps"));
     let mut many = spec();
@@ -184,4 +186,35 @@ fn a_summary_is_one_trimmed_line_of_at_most_255_characters() {
     let cut = summary_line(&long).unwrap();
     assert_eq!(cut.chars().count(), SUMMARY_MAX_CHARS - 1);
     assert_eq!(cut, format!("{}…", "a".repeat(SUMMARY_MAX_CHARS - 2)));
+}
+
+#[test]
+fn the_connectors_it_uses_are_named_once_and_bounded() {
+    let id = |name: &str| ConnectorId::parse(name).unwrap();
+    let mut uses = spec();
+    uses.uses = vec![id("laptop-files"), id("gmail")];
+    assert_eq!(uses.violations().len(), 0);
+    uses.uses.push(id("gmail"));
+    let twice = uses.violations();
+    assert_eq!(
+        twice,
+        [("/uses/2".to_owned(), "gmail is named twice".to_owned())]
+    );
+    let mut many = spec();
+    many.uses = (0..=MAX_USES).map(|n| id(&format!("c{n}"))).collect();
+    assert!(many.violations().iter().any(|(p, _)| p == "/uses"));
+}
+
+#[test]
+fn uses_is_optional_and_holds_connector_ids() {
+    let manifest = json!({"start": "fetch", "steps": [{"name": "fetch"}]});
+    let parsed: WorkflowSpec = serde_json::from_value(manifest.clone()).unwrap();
+    assert_eq!(parsed.uses.len(), 0);
+    assert_eq!(serde_json::to_value(&parsed).unwrap(), manifest);
+    let named = json!({"start": "fetch", "steps": [{"name": "fetch"}], "uses": ["laptop-files"]});
+    let parsed: WorkflowSpec = serde_json::from_value(named.clone()).unwrap();
+    assert_eq!(parsed.uses[0].as_str(), "laptop-files");
+    assert_eq!(serde_json::to_value(&parsed).unwrap(), named);
+    let bad = json!({"start": "fetch", "steps": [{"name": "fetch"}], "uses": ["Not An Id"]});
+    assert!(serde_json::from_value::<WorkflowSpec>(bad).is_err());
 }
