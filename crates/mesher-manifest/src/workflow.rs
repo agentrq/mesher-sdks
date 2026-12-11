@@ -31,6 +31,32 @@ pub fn retry_delay_secs(retry: u32) -> u64 {
     1 << retry.saturating_sub(1).min(u32::from(MAX_RETRIES))
 }
 
+/// The most characters of a step's summary: the line for people that says
+/// what the step did, or why it failed.
+pub const SUMMARY_MAX_CHARS: usize = 255;
+
+/// `text` as a step's summary is kept: its first line that is not blank,
+/// trimmed, with other control characters as spaces, and cut to
+/// [`SUMMARY_MAX_CHARS`] characters (the last one `…`); `None` when it says
+/// nothing.
+#[must_use]
+pub fn summary_line(text: &str) -> Option<String> {
+    let line = text.lines().map(str::trim).find(|line| !line.is_empty())?;
+    let mut kept: String = line
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(SUMMARY_MAX_CHARS + 1)
+        .collect();
+    if let Some((cut, _)) = kept.char_indices().nth(SUMMARY_MAX_CHARS) {
+        // One character too many: the last that fits makes room for `…`.
+        let end = kept[..cut].char_indices().last().map_or(0, |(at, _)| at);
+        kept.truncate(end);
+        kept.truncate(kept.trim_end().len());
+        kept.push('…');
+    }
+    Some(kept)
+}
+
 /// The `workflow` block of a manifest.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

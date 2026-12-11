@@ -16,6 +16,13 @@
 //! A step whose calls fail may be tried again: that is `retries` in its
 //! manifest entry, up to 3, after one second, two and four.
 //!
+//! Either path may also say, in a line for people, what the step did:
+//! [`Next::summary`] (`7 rows imported from Airtable to Google Sheets`) or
+//! [`Failure::summary`] (`Airtable refused the API key; nothing was
+//! imported`). The host shows it with the step in the run's trace, and the
+//! latest one with the run itself, beside its status. A failure without one
+//! shows its reason.
+//!
 //! ```ignore
 //! use mesher_sdk::workflow::{Failure, Next, Step, StepResult};
 //! use serde_json::json;
@@ -26,7 +33,9 @@
 //! }
 //!
 //! fn digest(step: Step) -> StepResult {
-//!     Ok(Next::done(json!({"forecast": step.result})))
+//!     let days = step.result_at::<Vec<Value>>("/days")?.len();
+//!     Ok(Next::done(json!({"forecast": step.result}))
+//!         .summary(format!("{days} days of forecast")))
 //! }
 //!
 //! impl Connector for Digest {
@@ -41,6 +50,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::{ConnectorError, ToolRequest, ToolResponse};
+
+/// The most characters of a [`Next::summary`] or [`Failure::summary`]: a
+/// longer one is cut, and only its first line that is not blank is kept.
+pub use mesher_manifest::workflow::SUMMARY_MAX_CHARS;
+use mesher_manifest::workflow::summary_line;
 
 /// The run a step belongs to.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -142,6 +156,7 @@ struct Plan {
     wait: Option<Box<Wait>>,
     state: Value,
     done: Option<Value>,
+    summary: Option<String>,
 }
 
 impl Plan {
@@ -250,13 +265,24 @@ impl Next {
         self.0.state = state;
         self
     }
+
+    /// Says what the step did, in a line for people, such as `7 rows
+    /// imported from Airtable to Google Sheets`: the host shows it with the
+    /// step, and with the run until a later step says another. Only its
+    /// first line is kept, cut to [`SUMMARY_MAX_CHARS`] characters.
+    #[must_use]
+    pub fn summary(mut self, summary: impl Into<String>) -> Self {
+        self.0.summary = Some(summary.into());
+        self
+    }
 }
 
 /// The error path: why, and what to do about it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Failure {
     message: String,
-    plan: Plan,
+    // Boxed: the error path stays small, so `?` stays cheap.
+    plan: Box<Plan>,
 }
 
 impl Failure {
@@ -265,7 +291,7 @@ impl Failure {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
-            plan: Plan::default(),
+            plan: Box::default(),
         }
     }
 
@@ -314,6 +340,15 @@ impl Failure {
         self
     }
 
+    /// As [`Next::summary`], on the error path: why the step failed, in a
+    /// line for people, such as `Airtable refused the API key; nothing was
+    /// imported`. Without one the host shows the [`message`](Self::message).
+    #[must_use]
+    pub fn summary(mut self, summary: impl Into<String>) -> Self {
+        self.plan.summary = Some(summary.into());
+        self
+    }
+
     /// The reason.
     #[must_use]
     pub fn message(&self) -> &str {
@@ -350,7 +385,7 @@ pub type StepFn = fn(Step) -> StepResult;
 pub fn answer(result: StepResult) -> Value {
     let (status, message, plan) = match result {
         Ok(Next(plan)) => ("ok", None, plan),
-        Err(Failure { message, plan }) => ("err", Some(message), plan),
+        Err(Failure { message, plan }) => ("err", Some(message), *plan),
     };
     let mut out = Map::new();
     out.insert("status".into(), json!(status));
@@ -364,6 +399,9 @@ pub fn answer(result: StepResult) -> Value {
     }
     if let Some(message) = message {
         out.insert("message".into(), json!(message));
+    }
+    if let Some(summary) = plan.summary.as_deref().and_then(summary_line) {
+        out.insert("summary".into(), json!(summary));
     }
     Value::Object(out)
 }
